@@ -114,3 +114,43 @@ public sealed class InvalidHandlerRegistrationException : InvalidOperationExcept
     /// <summary>Gets the reason the registration is invalid.</summary>
     public string Reason { get; }
 }
+
+/// <summary>
+/// The nested message dispatch exceeded the configured maximum depth.
+/// </summary>
+public sealed class FluxRecursionLimitException : InvalidOperationException
+{
+    /// <summary>Initializes an exception for a dispatch that exceeded the nesting limit.</summary>
+    public FluxRecursionLimitException(int maximumDepth, int actualDepth)
+        : base($"Message dispatch depth {actualDepth} exceeds the configured maximum of {maximumDepth}.")
+    {
+        MaximumDepth = maximumDepth;
+        ActualDepth = actualDepth;
+    }
+
+    /// <summary>Gets the configured maximum dispatch depth.</summary>
+    public int MaximumDepth { get; }
+
+    /// <summary>Gets the rejected dispatch depth.</summary>
+    public int ActualDepth { get; }
+}
+
+/// <summary>
+/// A cooperative message timeout expired before the pipeline completed.
+/// </summary>
+public sealed class FluxTimeoutException : TimeoutException
+{
+    /// <summary>Initializes an exception for a timed-out message dispatch.</summary>
+    public FluxTimeoutException(Type messageType, TimeSpan timeout)
+        : base($"Message '{messageType}' did not complete within {timeout}.")
+    {
+        MessageType = messageType;
+        Timeout = timeout;
+    }
+
+    /// <summary>Gets the concrete type of the message that timed out.</summary>
+    public Type MessageType { get; }
+
+    /// <summary>Gets the configured timeout.</summary>
+    public TimeSpan Timeout { get; }
+}

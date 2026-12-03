@@ -24,12 +24,20 @@ public sealed class FluxBuilder
 {
     private readonly Dictionary<Type, IRequestInvoker> _requestHandlers = new();
     private readonly Dictionary<Type, List<IEventInvoker>> _eventHandlers = new();
+    private readonly List<IBehaviorRegistration> _globalBehaviors = new();
+    private readonly Dictionary<Type, List<IBehaviorRegistration>> _messageBehaviors = new();
     private EventPublicationOptions _eventPublicationOptions;
+    private FluxRuntimeOptions _runtimeOptions;
+    private FluxRetryOptions? _retryOptions;
 
-    internal FluxBuilder(EventPublicationOptions? eventPublicationOptions)
+    internal FluxBuilder(
+        EventPublicationOptions? eventPublicationOptions,
+        FluxRuntimeOptions? runtimeOptions = null)
     {
         _eventPublicationOptions = eventPublicationOptions ?? new EventPublicationOptions();
         _eventPublicationOptions.Validate();
+        _runtimeOptions = runtimeOptions ?? new FluxRuntimeOptions();
+        _runtimeOptions.Validate();
     }
 
     /// <summary>
@@ -40,6 +48,119 @@ public sealed class FluxBuilder
         ArgumentNullException.ThrowIfNull(options);
         options.Validate();
         _eventPublicationOptions = options;
+        return this;
+    }
+
+    /// <summary>
+    /// Sets maximum nested dispatch depth and an optional cooperative timeout.
+    /// </summary>
+    public FluxBuilder WithRuntimeOptions(FluxRuntimeOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        _runtimeOptions = options;
+        return this;
+    }
+
+    /// <summary>
+    /// Sets the maximum allowed nested dispatch depth.
+    /// </summary>
+    public FluxBuilder WithMaxDispatchDepth(int maximumDepth) =>
+        WithRuntimeOptions(_runtimeOptions with { MaxDispatchDepth = maximumDepth });
+
+    /// <summary>
+    /// Sets a cooperative timeout for each dispatched message.
+    /// </summary>
+    public FluxBuilder WithTimeout(TimeSpan timeout) =>
+        WithRuntimeOptions(_runtimeOptions with { Timeout = timeout });
+
+    /// <summary>
+    /// Enables explicit bounded retry for every request pipeline.
+    /// No retry occurs unless this method is called with more than one attempt and a predicate.
+    /// </summary>
+    public FluxBuilder WithRetry(FluxRetryOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        _retryOptions = options;
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a global behavior instance. It participates in pipelines for message/result
+    /// types implemented by the behavior.
+    /// </summary>
+    public FluxBuilder Use<TBehavior>(TBehavior behavior)
+        where TBehavior : IFluxBehavior
+    {
+        ArgumentNullException.ThrowIfNull(behavior);
+        _globalBehaviors.Add(new InstanceBehaviorRegistration(behavior));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a global behavior type with a public parameterless constructor.
+    /// It participates in pipelines for message/result types implemented by the behavior.
+    /// </summary>
+    public FluxBuilder Use<TBehavior>()
+        where TBehavior : IFluxBehavior, new() =>
+        Use(new TBehavior());
+
+    /// <summary>
+    /// Registers a behavior for one message/result pair.
+    /// </summary>
+    public FluxBuilder Use<TMessage, TResult>(
+        IFluxBehavior<TMessage, TResult> behavior)
+    {
+        ArgumentNullException.ThrowIfNull(behavior);
+        GetMessageBehaviors(typeof(TMessage)).Add(
+            new ClosedBehaviorRegistration<TMessage, TResult>(behavior));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a behavior type for one message/result pair.
+    /// </summary>
+    public FluxBuilder Use<TMessage, TResult, TBehavior>()
+        where TBehavior : IFluxBehavior<TMessage, TResult>, new() =>
+        Use<TMessage, TResult>(new TBehavior());
+
+    /// <summary>
+    /// Registers a closed generic behavior type definition, such as <c>AuditBehavior&lt;,&gt;</c>,
+    /// globally. It is closed and constructed once per request pipeline during <see cref="Build"/>.
+    /// </summary>
+    public FluxBuilder UseOpenGeneric(Type openBehaviorType)
+    {
+        ArgumentNullException.ThrowIfNull(openBehaviorType);
+        if (!openBehaviorType.IsGenericTypeDefinition
+            || openBehaviorType.GetGenericArguments().Length != 2
+            || openBehaviorType.IsAbstract)
+        {
+            throw new ArgumentException(
+                "The behavior must be a non-abstract open generic type with two type parameters.",
+                nameof(openBehaviorType));
+        }
+
+        _globalBehaviors.Add(new OpenGenericBehaviorRegistration(openBehaviorType));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a per-message validation extension point.
+    /// Validators run after global behaviors and before other per-message behaviors and the handler.
+    /// </summary>
+    public FluxBuilder UseValidator<TMessage, TResult>(IFluxValidator<TMessage> validator)
+    {
+        ArgumentNullException.ThrowIfNull(validator);
+        var behaviors = GetMessageBehaviors(typeof(TMessage));
+        var insertionIndex = 0;
+        while (insertionIndex < behaviors.Count
+            && behaviors[insertionIndex] is IValidatorBehaviorRegistration)
+        {
+            insertionIndex++;
+        }
+
+        behaviors.Insert(insertionIndex, new ValidatorBehaviorRegistration<TMessage, TResult>(validator));
         return this;
     }
 
@@ -374,7 +495,18 @@ public sealed class FluxBuilder
         var events = _eventHandlers.ToFrozenDictionary(
             pair => pair.Key,
             pair => pair.Value.ToArray());
-        return new FluxRuntime(requests, events, _eventPublicationOptions);
+        var globalBehaviors = _globalBehaviors.ToArray();
+        var messageBehaviors = _messageBehaviors.ToFrozenDictionary(
+            pair => pair.Key,
+            pair => pair.Value.ToArray());
+        return new FluxRuntime(
+            requests,
+            events,
+            _eventPublicationOptions,
+            _runtimeOptions,
+            globalBehaviors,
+            messageBehaviors,
+            _retryOptions);
     }
 
     private void AddRequest(IRequestInvoker invoker, HandlerKind kind)
@@ -395,6 +527,17 @@ public sealed class FluxBuilder
         }
 
         handlers.Add(invoker);
+    }
+
+    private List<IBehaviorRegistration> GetMessageBehaviors(Type messageType)
+    {
+        if (!_messageBehaviors.TryGetValue(messageType, out var behaviors))
+        {
+            behaviors = new List<IBehaviorRegistration>();
+            _messageBehaviors.Add(messageType, behaviors);
+        }
+
+        return behaviors;
     }
 
     private static HandlerKind GetHandlerKind<TRequest>()

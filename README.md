@@ -7,7 +7,7 @@ Sunmeat.Flux is an MIT-licensed .NET messaging library by Oleksandr Zahoruiko an
 
 ## Project status
 
-The core mediator and CQRS runtime is implemented with typed request handlers, immutable registration snapshots, cancellation, and local event publication. Optional DI integration, remote or durable event transports, and production benchmarks are not implemented yet.
+The core mediator, CQRS, request pipeline, and local Event Bus are implemented with typed handlers, cached middleware delegates, immutable registries/contexts, cancellation, and bounded event publication. Optional DI integration, remote or durable event transports, and production benchmarks are not implemented yet.
 
 The project declares target frameworks `net8.0`, `net9.0`, `net10.0`, and `net11.0`. SDK releases for all four target versions are available; .NET 8 and .NET 9 reached end of support on November 10, 2026. See [the architecture and framework notes](docs/architecture.md) for validation status and references.
 
@@ -50,6 +50,14 @@ public sealed record ChangeName(string Name) : ICommand;
 ```
 
 Handlers can be synchronous or return `ValueTask<TResult>`/`ValueTask`. Register an existing handler instance with `Register<TRequest, TResult>(handler)`, a handler type with `Register<TRequest, TResult, THandler>()`, or a factory with `Register<TRequest, TResult>(() => handler)`. Handler types and factories create a handler per dispatch; instances are reused. The core package has no DI dependency.
+
+## Application pipeline
+
+Implement `IFluxBehavior<TMessage, TResult>` and register it with `Use<TMessage, TResult, TBehavior>()` for one message/result pair, or `Use<TBehavior>()` for a global typed behavior instance. Use `UseOpenGeneric(typeof(Behavior<,>))` for an open generic behavior. Registration order is deterministic: global behaviors run first, then per-message behaviors; the first registered behavior is outermost. Behaviors can run before/after `next` or short-circuit by returning a result. Behaviors shared through global instance registration should be thread-safe.
+
+`UseValidator<TMessage, TResult>()` adds an optional validation extension point. Configure `WithMaxDispatchDepth` and `WithTimeout` for nested dispatch protection and cooperative cancellation. Nested dispatches automatically inherit immutable `FluxContext` correlation/causation and parent cancellation; pass `context.CreateChild()` to explicitly create a child context.
+
+Retry is disabled by default. `WithRetry` requires an explicit retry predicate and a bounded maximum attempt count; each retry reruns the entire behavior pipeline, and cancellation is never retried. Enabling retries can execute commands more than once, so apply it only when the operation is safe to repeat. Pipelines are composed once during `Build()` and cached for dispatch.
 
 `IFlux` is also an `IEventBus`. Subscribe with `Subscribe` or `SubscribeSync`; the returned `IDisposable` removes that subscription. Event routing uses the exact generic event type. By default, `PublishAsync` invokes handlers sequentially and stops after the first failure. Configure `SequentialContinueOnError` or `BoundedParallel` through `EventPublicationOptions`. The publication report preserves every handler status and exception; `ThrowIfFailed()` throws the collected failures as an `AggregateException`.
 

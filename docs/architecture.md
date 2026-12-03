@@ -31,13 +31,26 @@ Event-bus adapters ───> event contracts / runtime abstractions
 - `IFlux`, `ISender`, `IPublisher`, and `IEventBus` expose local mediator/event operations. No `IServiceCollection` or `IServiceProvider` is required.
 - `Handle` / `HandleSync` register delegates. `Register` supports typed handler classes, existing instances, and per-dispatch factories. Handler types require a public parameterless constructor; factories are the extension point for externally constructed handlers.
 - A built `IFlux` is an immutable registry snapshot. Registrations added to the builder later do not affect earlier instances.
-- `IPipelineBehavior` is currently a contract only; pipeline execution and behavior registration are future work.
+- The legacy `IPipelineBehavior<TRequest, TResponse>` contract remains separate; `IFluxBehavior<TMessage, TResult>` is the active application pipeline API.
 
 The implemented request path is:
 
 ```text
-caller -> sender -> one registered request handler -> response
+caller -> sender -> ordered behavior pipeline -> one registered request handler -> response
 ```
+
+## Application pipeline
+
+- `IFluxBehavior<TMessage, TResult>` receives the typed message, immutable `FluxContext`, `FluxNext<TResult>`, and cancellation token. It can execute before/after `next`, replace or transform the result, throw, or short-circuit by returning without invoking `next`.
+- `Use<TBehavior>()` registers a global behavior instance. It participates only in pipelines for message/result pairs it implements. `Use<TMessage, TResult, TBehavior>()` and the instance overload register a behavior for one exact message/result pair.
+- `UseOpenGeneric(typeof(Behavior<,>))` accepts a two-parameter open generic behavior with a public parameterless constructor. It is closed and constructed once during `Build()`, and then the typed behavior instance is cached in that request pipeline. Type closing/reflection is build-time only, never per dispatch.
+- Ordering is deterministic: global registrations in registration order precede per-message registrations in registration order. The first behavior is outermost. Validation extension points are inserted before other per-message behaviors, preserving validator registration order.
+- Behavior pipeline delegates are composed and cached in the immutable request registry during `Build()`. They are not rebuilt on each send. Global behavior instances are shared by concurrent dispatches and must be thread-safe.
+- `IFluxValidator<TMessage>` is a dependency-free validation extension point. Validators may complete synchronously, return asynchronously, or throw; validation failures propagate and prevent downstream execution.
+- Retry is opt-in via `WithRetry(FluxRetryOptions)`, requires an explicit predicate, and has a bounded maximum attempt count greater than one. Each retry reruns the whole behavior pipeline. Cancellation is never retried. Commands are not retried by default; enabling a retry policy for commands may invoke a handler multiple times and requires idempotency from the application.
+- A cooperative timeout links the caller token to a timeout token passed through behaviors and handlers. It cannot forcibly stop code that ignores cancellation. Timeout expiry is represented as `FluxTimeoutException`, while caller cancellation remains cancellation.
+- `FluxContext` is immutable and carries `MessageId`, `CorrelationId`, `CausationId`, and dispatch depth. A root call generates a new message/correlation ID; nested dispatch inherits context through an `AsyncLocal` execution scope or can pass `context.CreateChild()` explicitly. Parent cancellation flows into nested calls. The scope restores its prior value before returning to the caller, including incomplete operations, so parallel dispatches do not share context state.
+- `MaxDispatchDepth` bounds nested dispatch. Calls deeper than the configured maximum throw `FluxRecursionLimitException` before entering their behavior pipeline.
 
 The intended event path is:
 
@@ -89,6 +102,5 @@ The foundation follows the repository organization and shared build-property pat
 
 ## Next architectural increments
 
-1. Add ordered pipeline execution and typed behavior registration.
-2. Add optional DI/source-generated registration without changing the dependency-free core.
-3. Add examples, benchmark baselines, and verified CI coverage for all target frameworks.
+1. Add optional DI/source-generated registration without changing the dependency-free core.
+2. Add examples, benchmark baselines, and verified CI coverage for all target frameworks.

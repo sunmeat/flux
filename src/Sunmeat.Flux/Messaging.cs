@@ -14,10 +14,12 @@ public interface ISender
     /// <typeparam name="TCommand">The command type.</typeparam>
     /// <param name="command">The command to send.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="context">Optional immutable dispatch context.</param>
     /// <returns>A value task that represents command handling.</returns>
     ValueTask SendAsync<TCommand>(
         TCommand command,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null)
         where TCommand : ICommand;
 
     /// <summary>
@@ -26,10 +28,12 @@ public interface ISender
     /// <typeparam name="TResult">The result type.</typeparam>
     /// <param name="command">The command to send.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="context">Optional immutable dispatch context.</param>
     /// <returns>The command result.</returns>
     ValueTask<TResult> SendAsync<TResult>(
         ICommand<TResult> command,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null);
 
     /// <summary>
     /// Sends a request and returns its result.
@@ -37,10 +41,12 @@ public interface ISender
     /// <typeparam name="TResult">The result type.</typeparam>
     /// <param name="request">The request to send.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="context">Optional immutable dispatch context.</param>
     /// <returns>The request result.</returns>
     ValueTask<TResult> SendAsync<TResult>(
         IRequest<TResult> request,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null);
 
     /// <summary>
     /// Executes a query and returns its result.
@@ -48,10 +54,12 @@ public interface ISender
     /// <typeparam name="TResult">The result type.</typeparam>
     /// <param name="query">The query to execute.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <param name="context">Optional immutable dispatch context.</param>
     /// <returns>The query result.</returns>
     ValueTask<TResult> QueryAsync<TResult>(
         IQuery<TResult> query,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null);
 }
 
 /// <summary>

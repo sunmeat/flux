@@ -10,29 +10,158 @@ internal interface IRequestInvoker
     Type MessageType { get; }
 
     Type ResponseType { get; }
+
+    IRequestInvoker BindPipeline(
+        IBehaviorRegistration[] globalBehaviors,
+        IBehaviorRegistration[] messageBehaviors,
+        FluxRuntimeOptions options,
+        FluxRetryOptions? retryOptions);
 }
 
 internal interface IRequestInvoker<TResult> : IRequestInvoker
 {
-    ValueTask<TResult> Invoke(object request, CancellationToken cancellationToken);
+    ValueTask<TResult> Invoke(object request, FluxContext context, CancellationToken cancellationToken);
 }
 
 internal sealed class RequestInvoker<TRequest, TResult> : IRequestInvoker<TResult>
     where TRequest : IRequest<TResult>
 {
     private readonly Func<TRequest, CancellationToken, ValueTask<TResult>> _handler;
+    private readonly Func<TRequest, FluxContext, CancellationToken, ValueTask<TResult>> _pipeline;
+    private readonly FluxRuntimeOptions _options;
 
-    internal RequestInvoker(Func<TRequest, CancellationToken, ValueTask<TResult>> handler)
+    internal RequestInvoker(
+        Func<TRequest, CancellationToken, ValueTask<TResult>> handler,
+        Func<TRequest, FluxContext, CancellationToken, ValueTask<TResult>>? pipeline = null,
+        FluxRuntimeOptions? options = null)
     {
         _handler = handler;
+        _pipeline = pipeline ?? ((request, _, cancellationToken) => handler(request, cancellationToken));
+        _options = options ?? new FluxRuntimeOptions();
     }
 
     public Type MessageType => typeof(TRequest);
 
     public Type ResponseType => typeof(TResult);
 
-    public ValueTask<TResult> Invoke(object request, CancellationToken cancellationToken) =>
-        _handler((TRequest)request, cancellationToken);
+    public IRequestInvoker BindPipeline(
+        IBehaviorRegistration[] globalBehaviors,
+        IBehaviorRegistration[] messageBehaviors,
+        FluxRuntimeOptions options,
+        FluxRetryOptions? retryOptions)
+    {
+        var behaviors = new List<IFluxBehavior<TRequest, TResult>>();
+        if (retryOptions is { MaxAttempts: > 1, ShouldRetry: not null } retry)
+        {
+            behaviors.Add(new RetryBehavior<TRequest, TResult>(retry.MaxAttempts, retry.ShouldRetry));
+        }
+
+        AddBehaviors(globalBehaviors, behaviors);
+        AddBehaviors(messageBehaviors, behaviors);
+
+        Func<TRequest, FluxContext, CancellationToken, ValueTask<TResult>> pipeline =
+            (request, context, cancellationToken) => _handler(request, cancellationToken);
+        for (var index = behaviors.Count - 1; index >= 0; index--)
+        {
+            var behavior = behaviors[index];
+            var next = pipeline;
+            pipeline = (request, context, cancellationToken) =>
+                behavior.Handle(
+                    request,
+                    context,
+                    nextToken => next(request, context, nextToken),
+                    cancellationToken);
+        }
+
+        return new RequestInvoker<TRequest, TResult>(_handler, pipeline, options);
+    }
+
+    public ValueTask<TResult> Invoke(object request, FluxContext context, CancellationToken cancellationToken)
+    {
+        if (context.DispatchDepth > _options.MaxDispatchDepth)
+        {
+            throw new FluxRecursionLimitException(_options.MaxDispatchDepth, context.DispatchDepth);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        CancellationTokenSource? timeoutSource = null;
+        var effectiveCancellationToken = cancellationToken;
+        if (_options.Timeout is { } timeout)
+        {
+            timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutSource.CancelAfter(timeout);
+            effectiveCancellationToken = timeoutSource.Token;
+        }
+
+        var scope = FluxDispatchScope.Enter(context, effectiveCancellationToken);
+        ValueTask<TResult> operation;
+        try
+        {
+            operation = _pipeline((TRequest)request, context, effectiveCancellationToken);
+        }
+        catch
+        {
+            scope.Dispose();
+            timeoutSource?.Dispose();
+            throw;
+        }
+
+        scope.Dispose();
+
+        if (operation.IsCompletedSuccessfully)
+        {
+            try
+            {
+                var result = operation.GetAwaiter().GetResult();
+                timeoutSource?.Dispose();
+                return new ValueTask<TResult>(result);
+            }
+            catch
+            {
+                timeoutSource?.Dispose();
+                throw;
+            }
+        }
+
+        return AwaitOperation(operation, timeoutSource, cancellationToken, _options.Timeout, typeof(TRequest));
+    }
+
+    private static void AddBehaviors(
+        IBehaviorRegistration[] registrations,
+        List<IFluxBehavior<TRequest, TResult>> behaviors)
+    {
+        foreach (var registration in registrations)
+        {
+            if (registration.Create<TRequest, TResult>() is { } behavior)
+            {
+                behaviors.Add(behavior);
+            }
+        }
+    }
+
+    private static async ValueTask<TResult> AwaitOperation(
+        ValueTask<TResult> operation,
+        CancellationTokenSource? timeoutSource,
+        CancellationToken callerCancellationToken,
+        TimeSpan? timeout,
+        Type messageType)
+    {
+        try
+        {
+            return await operation.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (
+            timeoutSource is not null
+            && timeoutSource.IsCancellationRequested
+            && !callerCancellationToken.IsCancellationRequested)
+        {
+            throw new FluxTimeoutException(messageType, timeout!.Value);
+        }
+        finally
+        {
+            timeoutSource?.Dispose();
+        }
+    }
 }
 
 internal interface IEventInvoker
@@ -71,9 +200,24 @@ internal sealed class FluxRuntime : IFlux
     internal FluxRuntime(
         FrozenDictionary<Type, IRequestInvoker> requestHandlers,
         FrozenDictionary<Type, IEventInvoker[]> eventHandlers,
-        EventPublicationOptions eventPublicationOptions)
+        EventPublicationOptions eventPublicationOptions,
+        FluxRuntimeOptions runtimeOptions,
+        IBehaviorRegistration[] globalBehaviors,
+        IReadOnlyDictionary<Type, IBehaviorRegistration[]> messageBehaviors,
+        FluxRetryOptions? retryOptions)
     {
-        _requestHandlers = requestHandlers;
+        var boundHandlers = new Dictionary<Type, IRequestInvoker>(requestHandlers.Count);
+        foreach (var (messageType, handler) in requestHandlers)
+        {
+            messageBehaviors.TryGetValue(messageType, out var registeredBehaviors);
+            boundHandlers.Add(messageType, handler.BindPipeline(
+                globalBehaviors,
+                registeredBehaviors ?? Array.Empty<IBehaviorRegistration>(),
+                runtimeOptions,
+                retryOptions));
+        }
+
+        _requestHandlers = boundHandlers.ToFrozenDictionary();
         _eventPublicationOptions = eventPublicationOptions;
         foreach (var (eventType, handlers) in eventHandlers)
         {
@@ -83,11 +227,12 @@ internal sealed class FluxRuntime : IFlux
 
     public ValueTask SendAsync<TCommand>(
         TCommand command,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null)
         where TCommand : ICommand
     {
         ArgumentNullException.ThrowIfNull(command);
-        var result = SendRequest<Unit>(command, HandlerKind.Command, cancellationToken);
+        var result = SendRequest<Unit>(command, HandlerKind.Command, cancellationToken, context);
         if (result.IsCompletedSuccessfully)
         {
             result.GetAwaiter().GetResult();
@@ -99,18 +244,21 @@ internal sealed class FluxRuntime : IFlux
 
     public ValueTask<TResult> SendAsync<TResult>(
         ICommand<TResult> command,
-        CancellationToken cancellationToken = default) =>
-        SendRequest<TResult>(command, HandlerKind.Command, cancellationToken);
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null) =>
+        SendRequest<TResult>(command, HandlerKind.Command, cancellationToken, context);
 
     public ValueTask<TResult> SendAsync<TResult>(
         IRequest<TResult> request,
-        CancellationToken cancellationToken = default) =>
-        SendRequest<TResult>(request, HandlerKind.Request, cancellationToken);
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null) =>
+        SendRequest<TResult>(request, HandlerKind.Request, cancellationToken, context);
 
     public ValueTask<TResult> QueryAsync<TResult>(
         IQuery<TResult> query,
-        CancellationToken cancellationToken = default) =>
-        SendRequest<TResult>(query, HandlerKind.Query, cancellationToken);
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null) =>
+        SendRequest<TResult>(query, HandlerKind.Query, cancellationToken, context);
 
     public IDisposable Subscribe<TEvent>(IEventHandler<TEvent> handler)
         where TEvent : IEvent
@@ -178,28 +326,96 @@ internal sealed class FluxRuntime : IFlux
     private ValueTask<TResult> SendRequest<TResult>(
         object request,
         HandlerKind kind,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        FluxContext? context)
     {
         ArgumentNullException.ThrowIfNull(request);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        var messageType = request.GetType();
-        if (!_requestHandlers.TryGetValue(messageType, out var registered))
+        var parentCancellationToken = FluxDispatchScope.CurrentCancellationToken;
+        CancellationTokenSource? linkedCancellation = null;
+        if (parentCancellationToken.CanBeCanceled && parentCancellationToken != cancellationToken)
         {
-            throw new MissingHandlerException(messageType, typeof(TResult), kind);
+            if (cancellationToken.CanBeCanceled)
+            {
+                linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
+                    parentCancellationToken,
+                    cancellationToken);
+                cancellationToken = linkedCancellation.Token;
+            }
+            else
+            {
+                cancellationToken = parentCancellationToken;
+            }
         }
 
-        if (registered is not IRequestInvoker<TResult> invoker)
+        try
         {
-            throw new InvalidHandlerRegistrationException(
-                messageType,
-                typeof(TResult),
-                registered.ResponseType,
-                null,
-                "the registered handler response type does not match the requested response type.");
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var messageType = request.GetType();
+            if (!_requestHandlers.TryGetValue(messageType, out var registered))
+            {
+                throw new MissingHandlerException(messageType, typeof(TResult), kind);
+            }
+
+            if (registered is not IRequestInvoker<TResult> invoker)
+            {
+                throw new InvalidHandlerRegistrationException(
+                    messageType,
+                    typeof(TResult),
+                    registered.ResponseType,
+                    null,
+                    "the registered handler response type does not match the requested response type.");
+            }
+
+            var dispatchContext = context
+                ?? FluxDispatchScope.CurrentContext?.CreateChild()
+                ?? FluxContext.Create();
+            var operation = invoker.Invoke(request, dispatchContext, cancellationToken);
+            return linkedCancellation is null
+                ? operation
+                : DisposeLinkedCancellation(operation, linkedCancellation);
+        }
+        catch
+        {
+            linkedCancellation?.Dispose();
+            throw;
+        }
+    }
+
+    private static ValueTask<TResult> DisposeLinkedCancellation<TResult>(
+        ValueTask<TResult> operation,
+        CancellationTokenSource linkedCancellation)
+    {
+        if (operation.IsCompletedSuccessfully)
+        {
+            try
+            {
+                var result = operation.GetAwaiter().GetResult();
+                linkedCancellation.Dispose();
+                return new ValueTask<TResult>(result);
+            }
+            catch
+            {
+                linkedCancellation.Dispose();
+                throw;
+            }
         }
 
-        return invoker.Invoke(request, cancellationToken);
+        return AwaitAndDispose(operation, linkedCancellation);
+    }
+
+    private static async ValueTask<TResult> AwaitAndDispose<TResult>(
+        ValueTask<TResult> operation,
+        CancellationTokenSource linkedCancellation)
+    {
+        try
+        {
+            return await operation.ConfigureAwait(false);
+        }
+        finally
+        {
+            linkedCancellation.Dispose();
+        }
     }
 
     private static ValueTask<PublicationReport> PublishSequential<TEvent>(
