@@ -7,3 +7,11 @@ The [ArchitectureMap](./ArchitectureMap/) console project registers a query, a p
 ```sh
 dotnet run --project examples/ArchitectureMap/ArchitectureMap.csproj
 ```
+
+## Generated Dispatch
+
+The [GeneratedDispatch](./GeneratedDispatch/) console project references the generator as an analyzer and invokes the generated `AddGeneratedHandlers()` extension to register its command and query handlers.
+
+```sh
+dotnet run --project examples/GeneratedDispatch/GeneratedDispatch.csproj
+```

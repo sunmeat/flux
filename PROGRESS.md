@@ -1,26 +1,25 @@
 # Development progress
 
-## Current stage: Diagnostics and Architecture Map
+## Current stage: Incremental source generator
 
 Completed:
 
-- Added standard-library `ActivitySource` and `Meter` instrumentation for requests, streams, event publications, errors, cancellations, durations, and subscriber failures. Instrumentation is opt-in through normal .NET listeners; Flux does not install exporters or send telemetry automatically.
-- Kept telemetry free of payloads, identifiers, exception messages, and personal data.
-- Added `IFlux.Describe()` to snapshot the built registry without invoking handlers. The architecture description captures messages, handlers, subscribers, behavior ordering, dispatch mode, registration mode, and known lifetimes; inferred relationships are explicitly marked.
-- Added the separate `Sunmeat.Flux.Diagnostics` package with deterministic Mermaid, JSON, and Markdown exporters, including escaping and stable ordering.
-- Added an Architecture Map example and diagnostics tests for registry contents, non-execution, DI lifetimes, deterministic/escaped exports, metrics, and telemetry tag privacy.
-- Updated English/Ukrainian README and architecture documentation and the examples index.
+- Added the `Sunmeat.Flux.Generators` Roslyn analyzer package using `IIncrementalGenerator`. It discovers concrete request/command, event, and streaming handlers, then generates a stable `AddGeneratedHandlers()` registration extension with fully qualified type names and deterministic registration ordering.
+- Generated registrations call the existing typed `FluxBuilder.Register*` APIs, which create direct strongly typed invokers; Roslyn is isolated to the build-time analyzer package.
+- Added diagnostics for unsupported open generic/non-constructible handlers and duplicate request/stream handlers. Multiple event subscribers remain supported.
+- Added Roslyn compilation tests that compile and execute generated code covering nested handlers, closed generic request types, commands, query/results, events, and streaming. Added deterministic hint/output, dispatch-kind separation, duplicate request/stream handlers, unsupported generic containers, cancellation, and cached-incremental-step tests.
+- Added a runnable GeneratedDispatch example and updated English/Ukrainian documentation.
 
 Validation:
 
-- `dotnet build Sunmeat.Flux.sln --configuration Release`: passed for all declared target frameworks (`net8.0`, `net9.0`, `net10.0`, `net11.0`), with 0 warnings and 0 errors.
-- `dotnet test Sunmeat.Flux.sln --configuration Release --no-build`: passed; 93 tests total (72 core + 16 DI integration + 5 diagnostics), 0 failures, executed on `net10.0`.
-- `dotnet run --project examples/ArchitectureMap/ArchitectureMap.csproj --configuration Release --no-build`: passed and emitted Mermaid, JSON, and Markdown maps.
-- `dotnet pack src/Sunmeat.Flux.Diagnostics/Sunmeat.Flux.Diagnostics.csproj --configuration Release --no-build`: passed; package and symbols package created locally only. Nothing was published.
+- `dotnet build Sunmeat.Flux.sln --configuration Release`: passed for `net8.0`, `net9.0`, `net10.0`, `net11.0`, and the `netstandard2.0` analyzer, with 0 warnings and 0 errors.
+- `dotnet test Sunmeat.Flux.sln --configuration Release --no-build`: passed; 102 tests total (72 core + 16 DI integration + 5 diagnostics + 9 generator), 0 failures.
+- `dotnet run --project examples/GeneratedDispatch/GeneratedDispatch.csproj --configuration Release --no-build`: passed and exercised generated query/command registrations.
+- `dotnet pack src/Sunmeat.Flux.Generators/Sunmeat.Flux.Generators.csproj --configuration Release --no-build`: passed. Inspected the package to verify the analyzer DLL is under `analyzers/dotnet/cs` and the nuspec has no Roslyn/runtime dependencies. Package was created locally only; nothing was published.
 - `git diff --check`: passed.
 
 Not implemented yet:
 
-- Source-generated registrations, runnable examples, production benchmarks, and CI matrix.
+- Production benchmarks and CI matrix.
 - Remote/durable event-bus transports (the in-process bus does not promise durable or exactly-once delivery).
 - NuGet publication (requires separate explicit authorization).

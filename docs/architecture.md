@@ -60,6 +60,12 @@ caller -> StreamAsync -> ordered stream behaviors -> one stream handler -> lazy 
 - The diagnostics package exports the snapshot as deterministic Mermaid, JSON, or Markdown. Registered nodes/edges are distinct from inferred applicability edges for global behaviors. Display strings are escaped; request/event values and handler execution are never inspected.
 - The working sample is in `examples/ArchitectureMap/`.
 
+## Compile-time registrations
+
+`Sunmeat.Flux.Generators` is a separate analyzer package. Its incremental generator discovers source-declared concrete request/command, event, and stream handlers, then emits one stable registration extension named `AddGeneratedHandlers()`. Registrations flow through the public generic builder APIs and retain their typed invokers; the generated dispatch path does not use runtime reflection invocation. Closed generic message types and accessible nested handlers in non-generic containers are supported. Open generic handler definitions (including handlers nested in generic containers) and handlers lacking an accessible public parameterless constructor are skipped with a diagnostic; duplicate request/stream handlers are compile-time errors. Roslyn dependencies are private to the analyzer package and are not runtime dependencies of the core library.
+
+- The working sample is in `examples/GeneratedDispatch/`.
+
 ## Application pipeline
 
 - `IFluxBehavior<TMessage, TResult>` receives the typed message, immutable `FluxContext`, `FluxNext<TResult>`, and cancellation token. It can execute before/after `next`, replace or transform the result, throw, or short-circuit by returning without invoking `next`.

@@ -49,6 +49,18 @@ var markdown = architecture.ToMarkdown();
 
 Architecture Map включає зареєстровані вузли повідомлень, обробників, підписників і pipeline behaviors, режими диспетчеризації, порядок і відомі lifetimes. Застосовність глобальної поведінки позначена як виведений статичний зв'язок; решта ребер відповідають фактичним реєстраціям. Експортуються лише структурні дані типів/реєстрацій, ніколи — екземпляри повідомлень чи payload. Mermaid і Markdown labels екрануються, а порядок результату детермінований. Приклад, що запускається: [Architecture Map](examples/ArchitectureMap/).
 
+## Реєстрація обробників під час компіляції
+
+Підключіть `Sunmeat.Flux.Generators` як analyzer, щоб згенерувати типобезпечні реєстрації для concrete handlers із public parameterless constructor:
+
+```csharp
+var flux = Flux.Create()
+    .AddGeneratedHandlers()
+    .Build();
+```
+
+Incremental generator підтримує handlers команд/запитів, подій і потоків, зокрема закриті generic message types та доступні вкладені handlers у nongeneric containers. Дублікати handlers запитів або потоків створюють compile-time діагностику. Відкриті generic handler definitions (включно з handlers у generic containers) і handlers без public parameterless constructor повідомляються та пропускаються. Згенерований код викликає типізований API реєстрації builder напряму; Roslyn потрібен лише під час збирання. Дивіться [приклад GeneratedDispatch](examples/GeneratedDispatch/).
+
 ## Короткий приклад
 
 ```csharp

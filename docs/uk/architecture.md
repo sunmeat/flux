@@ -60,6 +60,12 @@
 - Diagnostics-пакет експортує знімок у детерміновані Mermaid, JSON або Markdown. Зареєстровані вузли/ребра відрізняються від виведених зв'язків застосовності глобальних поведінок. Текстові значення екрануються; значення запитів/подій та виконання обробників не перевіряються.
 - Приклад, що запускається: `examples/ArchitectureMap/`.
 
+## Реєстрації під час компіляції
+
+`Sunmeat.Flux.Generators` — окремий пакет analyzer. Його incremental generator знаходить оголошені у вихідному коді concrete handlers запитів/команд, подій і потоків, а потім генерує стабільний registration extension `AddGeneratedHandlers()`. Реєстрації використовують публічні generic API builder і зберігають типізовані invokers; generated dispatch не виконує runtime reflection invocation. Підтримуються закриті generic message types та доступні вкладені handlers у nongeneric containers. Відкриті generic handler definitions (зокрема вкладені в generic containers) і handlers без доступного public parameterless constructor пропускаються з діагностикою; дублікати handlers запитів/потоків є помилкою компіляції. Залежності Roslyn приватні для пакета analyzer і не потрапляють у runtime-залежності ядра.
+
+- Приклад, що запускається: `examples/GeneratedDispatch/`.
+
 ## Application pipeline
 
 - `IFluxBehavior<TMessage, TResult>` отримує типізоване повідомлення, immutable `FluxContext`, `FluxNext<TResult>` і токен скасування. Поведінка може виконувати дії до/після `next`, замінити чи трансформувати результат, кинути виняток або перервати конвеєр, не викликаючи `next`.

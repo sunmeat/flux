@@ -49,6 +49,18 @@ var markdown = architecture.ToMarkdown();
 
 The Architecture Map includes registered message, handler, subscriber, and pipeline behavior nodes, dispatch modes, order, and known lifetimes. Global behavior applicability is marked as an inferred static relationship; other edges correspond to actual registrations. Only structural type/registration metadata is exported, never message instances or payloads. Mermaid and Markdown labels are escaped, and output ordering is deterministic. See the [working Architecture Map example](examples/ArchitectureMap/).
 
+## Compile-time handler registration
+
+Reference `Sunmeat.Flux.Generators` as an analyzer to generate typed registrations for concrete handlers with public parameterless constructors:
+
+```csharp
+var flux = Flux.Create()
+    .AddGeneratedHandlers()
+    .Build();
+```
+
+The incremental generator supports request/command, event, and stream handlers, including closed generic message types and accessible nested handlers in non-generic containers. Duplicate request or stream handlers produce a compile-time diagnostic. Open generic handler definitions (including handlers nested in generic containers) and handlers without a public parameterless constructor are reported and omitted. Generated code calls the typed builder registration APIs directly; Roslyn is only a build-time dependency. See the [GeneratedDispatch example](examples/GeneratedDispatch/).
+
 ## Quick start
 
 ```csharp
