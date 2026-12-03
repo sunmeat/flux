@@ -12,6 +12,10 @@ internal interface IRequestInvoker
 
     Type ResponseType { get; }
 
+    FluxRegistrationMetadata Metadata { get; }
+
+    IReadOnlyList<FluxBehaviorMetadata> Behaviors { get; }
+
     IRequestInvoker BindPipeline(
         IBehaviorRegistration[] globalBehaviors,
         IBehaviorRegistration[] messageBehaviors,
@@ -34,16 +38,24 @@ internal sealed class RequestInvoker<TRequest, TResult> : IRequestInvoker<TResul
     internal RequestInvoker(
         Func<TRequest, CancellationToken, ValueTask<TResult>> handler,
         Func<TRequest, FluxContext, CancellationToken, ValueTask<TResult>>? pipeline = null,
-        FluxRuntimeOptions? options = null)
+        FluxRuntimeOptions? options = null,
+        FluxRegistrationMetadata? metadata = null,
+        IReadOnlyList<FluxBehaviorMetadata>? behaviors = null)
     {
         _handler = handler;
         _pipeline = pipeline ?? ((request, _, cancellationToken) => handler(request, cancellationToken));
         _options = options ?? new FluxRuntimeOptions();
+        Metadata = metadata ?? new FluxRegistrationMetadata("Delegate", Lifetime: "PerDispatcher");
+        Behaviors = behaviors ?? Array.Empty<FluxBehaviorMetadata>();
     }
 
     public Type MessageType => typeof(TRequest);
 
     public Type ResponseType => typeof(TResult);
+
+    public FluxRegistrationMetadata Metadata { get; }
+
+    public IReadOnlyList<FluxBehaviorMetadata> Behaviors { get; }
 
     public IRequestInvoker BindPipeline(
         IBehaviorRegistration[] globalBehaviors,
@@ -52,13 +64,15 @@ internal sealed class RequestInvoker<TRequest, TResult> : IRequestInvoker<TResul
         FluxRetryOptions? retryOptions)
     {
         var behaviors = new List<IFluxBehavior<TRequest, TResult>>();
+        var behaviorMetadata = new List<FluxBehaviorMetadata>();
         if (retryOptions is { MaxAttempts: > 1, ShouldRetry: not null } retry)
         {
             behaviors.Add(new RetryBehavior<TRequest, TResult>(retry.MaxAttempts, retry.ShouldRetry));
+            behaviorMetadata.Add(new FluxBehaviorMetadata(typeof(RetryBehavior<TRequest, TResult>).FullName!, null, false));
         }
 
-        AddBehaviors(globalBehaviors, behaviors);
-        AddBehaviors(messageBehaviors, behaviors);
+        AddBehaviors(globalBehaviors, behaviors, behaviorMetadata, isInferred: true);
+        AddBehaviors(messageBehaviors, behaviors, behaviorMetadata, isInferred: false);
 
         Func<TRequest, FluxContext, CancellationToken, ValueTask<TResult>> pipeline =
             (request, context, cancellationToken) => _handler(request, cancellationToken);
@@ -74,7 +88,7 @@ internal sealed class RequestInvoker<TRequest, TResult> : IRequestInvoker<TResul
                     cancellationToken);
         }
 
-        return new RequestInvoker<TRequest, TResult>(_handler, pipeline, options);
+        return new RequestInvoker<TRequest, TResult>(_handler, pipeline, options, Metadata, behaviorMetadata);
     }
 
     public ValueTask<TResult> Invoke(object request, FluxContext context, CancellationToken cancellationToken)
@@ -129,13 +143,19 @@ internal sealed class RequestInvoker<TRequest, TResult> : IRequestInvoker<TResul
 
     private static void AddBehaviors(
         IBehaviorRegistration[] registrations,
-        List<IFluxBehavior<TRequest, TResult>> behaviors)
+        List<IFluxBehavior<TRequest, TResult>> behaviors,
+        List<FluxBehaviorMetadata> metadata,
+        bool isInferred)
     {
         foreach (var registration in registrations)
         {
             if (registration.Create<TRequest, TResult>() is { } behavior)
             {
                 behaviors.Add(behavior);
+                metadata.Add(new FluxBehaviorMetadata(
+                    registration.ImplementationType,
+                    registration.Lifetime,
+                    isInferred));
             }
         }
     }
@@ -171,6 +191,10 @@ internal interface IStreamInvoker
 
     Type ItemType { get; }
 
+    FluxRegistrationMetadata Metadata { get; }
+
+    IReadOnlyList<FluxBehaviorMetadata> Behaviors { get; }
+
     IStreamInvoker BindPipeline(
         IStreamBehaviorRegistration[] globalBehaviors,
         IStreamBehaviorRegistration[] messageBehaviors,
@@ -192,16 +216,24 @@ internal sealed class StreamInvoker<TRequest, TItem> : IStreamInvoker<TItem>
     internal StreamInvoker(
         Func<TRequest, CancellationToken, IAsyncEnumerable<TItem>> handler,
         Func<TRequest, FluxContext, CancellationToken, IAsyncEnumerable<TItem>>? pipeline = null,
-        FluxRuntimeOptions? options = null)
+        FluxRuntimeOptions? options = null,
+        FluxRegistrationMetadata? metadata = null,
+        IReadOnlyList<FluxBehaviorMetadata>? behaviors = null)
     {
         _handler = handler;
         _pipeline = pipeline ?? ((request, _, cancellationToken) => handler(request, cancellationToken));
         _options = options ?? new FluxRuntimeOptions();
+        Metadata = metadata ?? new FluxRegistrationMetadata("Delegate", Lifetime: "PerDispatcher");
+        Behaviors = behaviors ?? Array.Empty<FluxBehaviorMetadata>();
     }
 
     public Type MessageType => typeof(TRequest);
 
     public Type ItemType => typeof(TItem);
+
+    public FluxRegistrationMetadata Metadata { get; }
+
+    public IReadOnlyList<FluxBehaviorMetadata> Behaviors { get; }
 
     public IStreamInvoker BindPipeline(
         IStreamBehaviorRegistration[] globalBehaviors,
@@ -209,8 +241,9 @@ internal sealed class StreamInvoker<TRequest, TItem> : IStreamInvoker<TItem>
         FluxRuntimeOptions options)
     {
         var behaviors = new List<IFluxStreamBehavior<TRequest, TItem>>();
-        AddBehaviors(globalBehaviors, behaviors);
-        AddBehaviors(messageBehaviors, behaviors);
+        var behaviorMetadata = new List<FluxBehaviorMetadata>();
+        AddBehaviors(globalBehaviors, behaviors, behaviorMetadata, isInferred: true);
+        AddBehaviors(messageBehaviors, behaviors, behaviorMetadata, isInferred: false);
 
         Func<TRequest, FluxContext, CancellationToken, IAsyncEnumerable<TItem>> pipeline =
             (request, _, cancellationToken) => _handler(request, cancellationToken);
@@ -222,7 +255,7 @@ internal sealed class StreamInvoker<TRequest, TItem> : IStreamInvoker<TItem>
                 behavior.Handle(request, context, nextToken => next(request, context, nextToken), cancellationToken);
         }
 
-        return new StreamInvoker<TRequest, TItem>(_handler, pipeline, options);
+        return new StreamInvoker<TRequest, TItem>(_handler, pipeline, options, Metadata, behaviorMetadata);
     }
 
     public IAsyncEnumerable<TItem> Invoke(
@@ -316,13 +349,19 @@ internal sealed class StreamInvoker<TRequest, TItem> : IStreamInvoker<TItem>
 
     private static void AddBehaviors(
         IStreamBehaviorRegistration[] registrations,
-        List<IFluxStreamBehavior<TRequest, TItem>> behaviors)
+        List<IFluxStreamBehavior<TRequest, TItem>> behaviors,
+        List<FluxBehaviorMetadata> metadata,
+        bool isInferred)
     {
         foreach (var registration in registrations)
         {
             if (registration.Create<TRequest, TItem>() is { } behavior)
             {
                 behaviors.Add(behavior);
+                metadata.Add(new FluxBehaviorMetadata(
+                    registration.ImplementationType,
+                    registration.Lifetime,
+                    isInferred));
             }
         }
     }
@@ -331,6 +370,8 @@ internal sealed class StreamInvoker<TRequest, TItem> : IStreamInvoker<TItem>
 internal interface IEventInvoker
 {
     Type MessageType { get; }
+
+    FluxRegistrationMetadata Metadata { get; }
 }
 
 internal interface IEventInvoker<in TEvent> : IEventInvoker
@@ -344,18 +385,23 @@ internal sealed class EventInvoker<TEvent> : IEventInvoker<TEvent>
 {
     private readonly Func<TEvent, CancellationToken, ValueTask> _handler;
 
-    internal EventInvoker(Func<TEvent, CancellationToken, ValueTask> handler)
+    internal EventInvoker(
+        Func<TEvent, CancellationToken, ValueTask> handler,
+        FluxRegistrationMetadata? metadata = null)
     {
         _handler = handler;
+        Metadata = metadata ?? new FluxRegistrationMetadata("Delegate", Lifetime: "PerDispatcher");
     }
 
     public Type MessageType => typeof(TEvent);
+
+    public FluxRegistrationMetadata Metadata { get; }
 
     public ValueTask Invoke(TEvent @event, CancellationToken cancellationToken) =>
         _handler(@event, cancellationToken);
 }
 
-internal sealed class FluxRuntime : IFlux
+internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
 {
     private readonly FrozenDictionary<Type, IRequestInvoker> _requestHandlers;
     private readonly FrozenDictionary<Type, IStreamInvoker> _streamHandlers;
@@ -436,6 +482,171 @@ internal sealed class FluxRuntime : IFlux
         return StreamRequest(request, cancellationToken, context);
     }
 
+    FluxArchitectureDescription IFluxArchitectureProvider.DescribeArchitecture()
+    {
+        var nodes = new Dictionary<string, FluxArchitectureNode>(StringComparer.Ordinal);
+        var edges = new List<FluxArchitectureEdge>();
+
+        foreach (var (messageType, invoker) in _requestHandlers.OrderBy(
+            pair => GetTypeName(pair.Key),
+            StringComparer.Ordinal))
+        {
+            AddRequestArchitecture(messageType, invoker, "request-response", nodes, edges);
+        }
+
+        foreach (var (messageType, invoker) in _streamHandlers.OrderBy(
+            pair => GetTypeName(pair.Key),
+            StringComparer.Ordinal))
+        {
+            AddStreamArchitecture(messageType, invoker, nodes, edges);
+        }
+
+        foreach (var (eventType, subscriptions) in _eventHandlers.OrderBy(
+            pair => GetTypeName(pair.Key),
+            StringComparer.Ordinal))
+        {
+            var messageId = $"message:event:{GetTypeName(eventType)}";
+            nodes.TryAdd(messageId, new FluxArchitectureNode(
+                messageId,
+                GetTypeName(eventType),
+                FluxArchitectureNodeKind.Message,
+                "event",
+                DispatchMode: "publish"));
+
+            var handlers = subscriptions.Snapshot;
+            for (var index = 0; index < handlers.Length; index++)
+            {
+                var metadata = handlers[index].Handler.Metadata;
+                var subscriberId = $"subscriber:{GetTypeName(eventType)}:{index:D4}";
+                nodes.Add(subscriberId, new FluxArchitectureNode(
+                    subscriberId,
+                    metadata.ImplementationType ?? $"{metadata.DispatchMode} subscriber",
+                    FluxArchitectureNodeKind.Subscriber,
+                    "event",
+                    metadata.ImplementationType,
+                    "publish",
+                    metadata.Lifetime,
+                    index));
+                edges.Add(new FluxArchitectureEdge(
+                    messageId,
+                    subscriberId,
+                    "publishes-to",
+                    index));
+            }
+        }
+
+        return new FluxArchitectureDescription(
+            nodes.Values.OrderBy(node => node.Id, StringComparer.Ordinal).ToArray(),
+            edges.OrderBy(edge => edge.From, StringComparer.Ordinal)
+                .ThenBy(edge => edge.Order ?? -1)
+                .ThenBy(edge => edge.To, StringComparer.Ordinal)
+                .ToArray());
+    }
+
+    private static void AddRequestArchitecture(
+        Type messageType,
+        IRequestInvoker invoker,
+        string dispatchMode,
+        Dictionary<string, FluxArchitectureNode> nodes,
+        List<FluxArchitectureEdge> edges)
+    {
+        var typeName = GetTypeName(messageType);
+        var messageKind = typeof(ICommand<>).IsAssignableFromGeneric(messageType)
+            || typeof(ICommand).IsAssignableFrom(messageType)
+            ? "command"
+            : typeof(IQuery<>).IsAssignableFromGeneric(messageType)
+                ? "query"
+                : "request";
+        var messageId = $"message:{messageKind}:{typeName}";
+        nodes.TryAdd(messageId, new FluxArchitectureNode(
+            messageId,
+            typeName,
+            FluxArchitectureNodeKind.Message,
+            messageKind,
+            DispatchMode: dispatchMode));
+
+        var handlerId = $"handler:{typeName}";
+        nodes.Add(handlerId, new FluxArchitectureNode(
+            handlerId,
+            invoker.Metadata.ImplementationType ?? "Handler",
+            FluxArchitectureNodeKind.Handler,
+            messageKind,
+            invoker.Metadata.ImplementationType,
+            dispatchMode,
+            invoker.Metadata.Lifetime,
+            RegistrationMode: invoker.Metadata.DispatchMode));
+
+        AddBehaviorEdges(messageId, handlerId, invoker.Behaviors, nodes, edges);
+    }
+
+    private static void AddStreamArchitecture(
+        Type messageType,
+        IStreamInvoker invoker,
+        Dictionary<string, FluxArchitectureNode> nodes,
+        List<FluxArchitectureEdge> edges)
+    {
+        var typeName = GetTypeName(messageType);
+        var messageId = $"message:stream:{typeName}";
+        nodes.TryAdd(messageId, new FluxArchitectureNode(
+            messageId,
+            typeName,
+            FluxArchitectureNodeKind.Message,
+            "stream",
+            DispatchMode: "stream"));
+
+        var handlerId = $"handler:stream:{typeName}";
+        nodes.Add(handlerId, new FluxArchitectureNode(
+            handlerId,
+            invoker.Metadata.ImplementationType ?? "Stream handler",
+            FluxArchitectureNodeKind.Handler,
+            "stream",
+            invoker.Metadata.ImplementationType,
+            "stream",
+            invoker.Metadata.Lifetime,
+            RegistrationMode: invoker.Metadata.DispatchMode));
+
+        AddBehaviorEdges(messageId, handlerId, invoker.Behaviors, nodes, edges);
+    }
+
+    private static void AddBehaviorEdges(
+        string messageId,
+        string handlerId,
+        IReadOnlyList<FluxBehaviorMetadata> behaviors,
+        Dictionary<string, FluxArchitectureNode> nodes,
+        List<FluxArchitectureEdge> edges)
+    {
+        var previousId = messageId;
+        for (var index = 0; index < behaviors.Count; index++)
+        {
+            var behavior = behaviors[index];
+            var behaviorId = $"behavior:{messageId}:{index:D4}";
+            nodes.Add(behaviorId, new FluxArchitectureNode(
+                behaviorId,
+                behavior.ImplementationType,
+                FluxArchitectureNodeKind.Behavior,
+                ImplementationType: behavior.ImplementationType,
+                DispatchMode: "pipeline",
+                Lifetime: behavior.Lifetime,
+                Order: index,
+                IsInferred: false));
+            edges.Add(new FluxArchitectureEdge(
+                previousId,
+                behaviorId,
+                "runs-before",
+                index,
+                behavior.IsInferred));
+            previousId = behaviorId;
+        }
+
+        edges.Add(new FluxArchitectureEdge(
+            previousId,
+            handlerId,
+            behaviors.Count == 0 ? "dispatches-to" : "runs-before",
+            behaviors.Count));
+    }
+
+    private static string GetTypeName(Type type) => type.FullName ?? type.Name;
+
     public IDisposable Subscribe<TEvent>(IEventHandler<TEvent> handler)
         where TEvent : IEvent
     {
@@ -484,22 +695,77 @@ internal sealed class FluxRuntime : IFlux
         _eventHandlers.TryGetValue(typeof(TEvent), out var subscriptions);
         var handlers = subscriptions?.Snapshot ?? Array.Empty<EventSubscriptionEntry>();
 
-        return _eventPublicationOptions.Strategy switch
+        var measurement = FluxDiagnostics.StartPublication();
+        try
         {
-            EventPublicationStrategy.SequentialFailFast =>
-                PublishSequential(@event, handlers, cancellationToken, continueOnError: false),
-            EventPublicationStrategy.SequentialContinueOnError =>
-                PublishSequential(@event, handlers, cancellationToken, continueOnError: true),
-            EventPublicationStrategy.BoundedParallel =>
-                PublishParallel(@event, handlers, cancellationToken, _eventPublicationOptions.MaxDegreeOfParallelism),
-            _ => throw new ArgumentOutOfRangeException(
-                nameof(_eventPublicationOptions.Strategy),
-                _eventPublicationOptions.Strategy,
-                "Unknown event publication strategy.")
-        };
+            var operation = _eventPublicationOptions.Strategy switch
+            {
+                EventPublicationStrategy.SequentialFailFast =>
+                    PublishSequential(@event, handlers, cancellationToken, continueOnError: false),
+                EventPublicationStrategy.SequentialContinueOnError =>
+                    PublishSequential(@event, handlers, cancellationToken, continueOnError: true),
+                EventPublicationStrategy.BoundedParallel =>
+                    PublishParallel(@event, handlers, cancellationToken, _eventPublicationOptions.MaxDegreeOfParallelism),
+                _ => throw new ArgumentOutOfRangeException(
+                    nameof(_eventPublicationOptions.Strategy),
+                    _eventPublicationOptions.Strategy,
+                    "Unknown event publication strategy.")
+            };
+
+            if (operation.IsCompletedSuccessfully)
+            {
+                var report = operation.GetAwaiter().GetResult();
+                measurement.Complete(report);
+                measurement.Dispose();
+                return new ValueTask<PublicationReport>(report);
+            }
+
+            return CompletePublication(operation, measurement);
+        }
+        catch (Exception exception)
+        {
+            measurement.Fail(exception);
+            measurement.Dispose();
+            throw;
+        }
     }
 
     private ValueTask<TResult> SendRequest<TResult>(
+        object request,
+        HandlerKind kind,
+        CancellationToken cancellationToken,
+        FluxContext? context)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var measurement = FluxDiagnostics.StartRequest(kind, streaming: false);
+        try
+        {
+            var operation = SendRequestCore<TResult>(request, kind, cancellationToken, context);
+            if (operation.IsCompletedSuccessfully)
+            {
+                var result = operation.GetAwaiter().GetResult();
+                measurement.Complete();
+                measurement.Dispose();
+                return new ValueTask<TResult>(result);
+            }
+
+            return CompleteRequest(operation, measurement);
+        }
+        catch (OperationCanceledException exception)
+        {
+            measurement.Fail(exception, canceled: true);
+            measurement.Dispose();
+            throw;
+        }
+        catch (Exception exception)
+        {
+            measurement.Fail(exception, canceled: false);
+            measurement.Dispose();
+            throw;
+        }
+    }
+
+    private ValueTask<TResult> SendRequestCore<TResult>(
         object request,
         HandlerKind kind,
         CancellationToken cancellationToken,
@@ -564,42 +830,126 @@ internal sealed class FluxRuntime : IFlux
         FluxContext? context,
         [EnumeratorCancellation] CancellationToken enumerationCancellationToken = default)
     {
+        using var measurement = FluxDiagnostics.StartRequest(HandlerKind.Stream, streaming: true);
         var (linkedCancellation, cancellationToken) = LinkCancellationTokens(
             FluxDispatchScope.CurrentCancellationToken,
             dispatchCancellationToken,
             enumerationCancellationToken);
         using (linkedCancellation)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var messageType = request.GetType();
-            if (!_streamHandlers.TryGetValue(messageType, out var registered))
+            IStreamInvoker<TItem> invoker;
+            FluxContext dispatchContext;
+            try
             {
-                throw new MissingHandlerException(
-                    messageType,
-                    typeof(TItem),
-                    HandlerKind.Stream);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var messageType = request.GetType();
+                if (!_streamHandlers.TryGetValue(messageType, out var registered))
+                {
+                    throw new MissingHandlerException(
+                        messageType,
+                        typeof(TItem),
+                        HandlerKind.Stream);
+                }
+
+                if (registered is not IStreamInvoker<TItem> typedInvoker)
+                {
+                    throw new InvalidHandlerRegistrationException(
+                        messageType,
+                        typeof(TItem),
+                        registered.ItemType,
+                        null,
+                        "the registered streaming handler item type does not match the requested item type.");
+                }
+
+                invoker = typedInvoker;
+                dispatchContext = context
+                    ?? FluxDispatchScope.CurrentContext?.CreateChild()
+                    ?? FluxContext.Create();
+            }
+            catch (OperationCanceledException exception)
+            {
+                measurement.Fail(exception, canceled: true);
+                throw;
+            }
+            catch (Exception exception)
+            {
+                measurement.Fail(exception, canceled: false);
+                throw;
+            }
+            IAsyncEnumerator<TItem> enumerator;
+            var failed = false;
+            try
+            {
+                var stream = invoker.Invoke(request, dispatchContext, cancellationToken);
+                enumerator = stream.GetAsyncEnumerator(cancellationToken);
+            }
+            catch (OperationCanceledException exception)
+            {
+                failed = true;
+                measurement.Fail(exception, canceled: true);
+                throw;
+            }
+            catch (Exception exception)
+            {
+                failed = true;
+                measurement.Fail(exception, canceled: false);
+                throw;
             }
 
-            if (registered is not IStreamInvoker<TItem> invoker)
+            try
             {
-                throw new InvalidHandlerRegistrationException(
-                    messageType,
-                    typeof(TItem),
-                    registered.ItemType,
-                    null,
-                    "the registered streaming handler item type does not match the requested item type.");
-            }
+                while (true)
+                {
+                    bool hasNext;
+                    try
+                    {
+                        hasNext = await enumerator.MoveNextAsync().ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException exception)
+                    {
+                        failed = true;
+                        measurement.Fail(exception, canceled: true);
+                        throw;
+                    }
+                    catch (Exception exception)
+                    {
+                        failed = true;
+                        measurement.Fail(exception, canceled: false);
+                        throw;
+                    }
 
-            var dispatchContext = context
-                ?? FluxDispatchScope.CurrentContext?.CreateChild()
-                ?? FluxContext.Create();
-            await foreach (var item in invoker
-                .Invoke(request, dispatchContext, cancellationToken)
-                .WithCancellation(cancellationToken)
-                .ConfigureAwait(false))
+                    if (!hasNext)
+                    {
+                        break;
+                    }
+
+                    yield return enumerator.Current;
+                }
+            }
+            finally
             {
-                yield return item;
+                try
+                {
+                    await enumerator.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException exception)
+                {
+                    failed = true;
+                    measurement.Fail(exception, canceled: true);
+                    throw;
+                }
+                catch (Exception exception)
+                {
+                    failed = true;
+                    measurement.Fail(exception, canceled: false);
+                    throw;
+                }
+
+                if (!failed)
+                {
+                    measurement.Complete();
+                }
             }
         }
     }
@@ -654,6 +1004,53 @@ internal sealed class FluxRuntime : IFlux
             }
 
             tokens[count++] = token;
+        }
+    }
+
+    private static async ValueTask<TResult> CompleteRequest<TResult>(
+        ValueTask<TResult> operation,
+        FluxDiagnostics.FluxOperationMeasurement measurement)
+    {
+        try
+        {
+            var result = await operation.ConfigureAwait(false);
+            measurement.Complete();
+            return result;
+        }
+        catch (OperationCanceledException exception)
+        {
+            measurement.Fail(exception, canceled: true);
+            throw;
+        }
+        catch (Exception exception)
+        {
+            measurement.Fail(exception, canceled: false);
+            throw;
+        }
+        finally
+        {
+            measurement.Dispose();
+        }
+    }
+
+    private static async ValueTask<PublicationReport> CompletePublication(
+        ValueTask<PublicationReport> operation,
+        FluxDiagnostics.FluxPublicationMeasurement measurement)
+    {
+        try
+        {
+            var report = await operation.ConfigureAwait(false);
+            measurement.Complete(report);
+            return report;
+        }
+        catch (Exception exception)
+        {
+            measurement.Fail(exception);
+            throw;
+        }
+        finally
+        {
+            measurement.Dispose();
         }
     }
 

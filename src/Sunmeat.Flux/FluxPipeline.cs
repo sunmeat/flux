@@ -63,18 +63,33 @@ public sealed record FluxRetryOptions
 
 internal interface IBehaviorRegistration
 {
+    string ImplementationType { get; }
+
+    string? Lifetime { get; }
+
     IFluxBehavior<TMessage, TResult>? Create<TMessage, TResult>();
 }
 
 internal sealed class InstanceBehaviorRegistration(IFluxBehavior behavior) : IBehaviorRegistration
 {
+    public string ImplementationType => behavior.GetType().FullName ?? behavior.GetType().Name;
+
+    public string? Lifetime => "Instance";
+
     public IFluxBehavior<TMessage, TResult>? Create<TMessage, TResult>() =>
         behavior is IFluxBehavior<TMessage, TResult> typed ? typed : null;
 }
 
 internal sealed class ClosedBehaviorRegistration<TMessage, TResult>(
-    IFluxBehavior<TMessage, TResult> behavior) : IBehaviorRegistration
+    IFluxBehavior<TMessage, TResult> behavior,
+    string? implementationType = null,
+    string? lifetime = "Instance") : IBehaviorRegistration
 {
+    public string ImplementationType { get; } =
+        implementationType ?? behavior.GetType().FullName ?? behavior.GetType().Name;
+
+    public string? Lifetime { get; } = lifetime;
+
     public IFluxBehavior<TRequestedMessage, TRequestedResult>? Create<TRequestedMessage, TRequestedResult>() =>
         typeof(TMessage) == typeof(TRequestedMessage) && typeof(TResult) == typeof(TRequestedResult)
             ? (IFluxBehavior<TRequestedMessage, TRequestedResult>)(object)behavior
@@ -83,6 +98,10 @@ internal sealed class ClosedBehaviorRegistration<TMessage, TResult>(
 
 internal sealed class OpenGenericBehaviorRegistration(Type openBehaviorType) : IBehaviorRegistration
 {
+    public string ImplementationType => openBehaviorType.FullName ?? openBehaviorType.Name;
+
+    public string? Lifetime => "PerDispatcher";
+
     public IFluxBehavior<TMessage, TResult>? Create<TMessage, TResult>()
     {
         var closedType = openBehaviorType.MakeGenericType(typeof(TMessage), typeof(TResult));
@@ -110,6 +129,10 @@ internal interface IValidatorBehaviorRegistration : IBehaviorRegistration
 internal sealed class ValidatorBehaviorRegistration<TMessage, TResult>(
     IFluxValidator<TMessage> validator) : IValidatorBehaviorRegistration
 {
+    public string ImplementationType => validator.GetType().FullName ?? validator.GetType().Name;
+
+    public string? Lifetime => "Instance";
+
     public IFluxBehavior<TRequestedMessage, TRequestedResult>? Create<TRequestedMessage, TRequestedResult>() =>
         typeof(TMessage) == typeof(TRequestedMessage) && typeof(TResult) == typeof(TRequestedResult)
             ? (IFluxBehavior<TRequestedMessage, TRequestedResult>)(object)
@@ -161,6 +184,10 @@ internal sealed class RetryBehavior<TMessage, TResult>(
 
 internal interface IStreamBehaviorRegistration
 {
+    string ImplementationType { get; }
+
+    string? Lifetime { get; }
+
     IFluxStreamBehavior<TRequest, TItem>? Create<TRequest, TItem>()
         where TRequest : IStreamRequest<TItem>;
 }
@@ -168,15 +195,26 @@ internal interface IStreamBehaviorRegistration
 internal sealed class InstanceStreamBehaviorRegistration(IFluxStreamBehavior behavior) :
     IStreamBehaviorRegistration
 {
+    public string ImplementationType => behavior.GetType().FullName ?? behavior.GetType().Name;
+
+    public string? Lifetime => "Instance";
+
     public IFluxStreamBehavior<TRequest, TItem>? Create<TRequest, TItem>()
         where TRequest : IStreamRequest<TItem> =>
         behavior is IFluxStreamBehavior<TRequest, TItem> typed ? typed : null;
 }
 
 internal sealed class ClosedStreamBehaviorRegistration<TRequest, TItem>(
-    IFluxStreamBehavior<TRequest, TItem> behavior) : IStreamBehaviorRegistration
+    IFluxStreamBehavior<TRequest, TItem> behavior,
+    string? implementationType = null,
+    string? lifetime = "Instance") : IStreamBehaviorRegistration
     where TRequest : IStreamRequest<TItem>
 {
+    public string ImplementationType { get; } =
+        implementationType ?? behavior.GetType().FullName ?? behavior.GetType().Name;
+
+    public string? Lifetime { get; } = lifetime;
+
     public IFluxStreamBehavior<TRequestedRequest, TRequestedItem>? Create<TRequestedRequest, TRequestedItem>()
         where TRequestedRequest : IStreamRequest<TRequestedItem> =>
         typeof(TRequest) == typeof(TRequestedRequest) && typeof(TItem) == typeof(TRequestedItem)

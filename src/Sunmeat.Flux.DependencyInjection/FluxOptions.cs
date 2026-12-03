@@ -506,6 +506,8 @@ internal abstract class FluxRegistration<TService>(ServiceLifetime lifetime) : I
 {
     protected ServiceLifetime Lifetime { get; } = lifetime;
 
+    protected string LifetimeName => Lifetime.ToString().ToLowerInvariant();
+
     protected object ServiceKey { get; } = new();
 
     public virtual Type? RequestType => null;
@@ -542,12 +544,12 @@ internal sealed class RequestHandlerRegistration<TRequest, TResult, THandler>(Se
         AddImplementation(services, typeof(THandler));
 
     public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.Handle<TRequest, TResult>(async (request, cancellationToken) =>
+        builder.HandleWithMetadata<TRequest, TResult>(async (request, cancellationToken) =>
         {
             var handler = FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
                 .GetRequiredKeyedService<IRequestHandler<TRequest, TResult>>(ServiceKey);
             return await handler.Handle(request, cancellationToken).ConfigureAwait(false);
-        });
+        }, new FluxRegistrationMetadata("dependency-injection", typeof(THandler).FullName, LifetimeName));
 }
 
 internal sealed class RequestHandlerFactoryRegistration<TRequest, TResult>(
@@ -562,12 +564,12 @@ internal sealed class RequestHandlerFactoryRegistration<TRequest, TResult>(
     public override void RegisterService(IServiceCollection services) => AddFactory(services, factory);
 
     public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.Handle<TRequest, TResult>(async (request, cancellationToken) =>
+        builder.HandleWithMetadata<TRequest, TResult>(async (request, cancellationToken) =>
         {
             var handler = FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
                 .GetRequiredKeyedService<IRequestHandler<TRequest, TResult>>(ServiceKey);
             return await handler.Handle(request, cancellationToken).ConfigureAwait(false);
-        });
+        }, new FluxRegistrationMetadata("dependency-injection-factory", null, LifetimeName));
 }
 
 internal sealed class StreamHandlerRegistration<TRequest, TItem, THandler>(ServiceLifetime lifetime) :
@@ -591,10 +593,14 @@ internal sealed class StreamHandlerRegistration<TRequest, TItem, THandler>(Servi
         throw new InvalidOperationException("Streaming registrations must be applied to a streaming pipeline.");
 
     public void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.HandleStream<TRequest, TItem>((request, cancellationToken) =>
+        builder.HandleStreamWithMetadata<TRequest, TItem>((request, cancellationToken) =>
             FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
                 .GetRequiredKeyedService<IStreamRequestHandler<TRequest, TItem>>(ServiceKey)
-                .Handle(request, cancellationToken));
+                .Handle(request, cancellationToken),
+            new FluxRegistrationMetadata(
+                "dependency-injection",
+                typeof(THandler).FullName,
+                LifetimeName));
 }
 
 internal sealed class StreamHandlerFactoryRegistration<TRequest, TItem>(
@@ -613,10 +619,11 @@ internal sealed class StreamHandlerFactoryRegistration<TRequest, TItem>(
         throw new InvalidOperationException("Streaming registrations must be applied to a streaming pipeline.");
 
     public void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.HandleStream<TRequest, TItem>((request, cancellationToken) =>
+        builder.HandleStreamWithMetadata<TRequest, TItem>((request, cancellationToken) =>
             FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
                 .GetRequiredKeyedService<IStreamRequestHandler<TRequest, TItem>>(ServiceKey)
-                .Handle(request, cancellationToken));
+                .Handle(request, cancellationToken),
+            new FluxRegistrationMetadata("dependency-injection-factory", null, LifetimeName));
 }
 
 internal sealed class CommandHandlerRegistration<TCommand, THandler>(ServiceLifetime lifetime) :
@@ -636,12 +643,13 @@ internal sealed class CommandHandlerRegistration<TCommand, THandler>(ServiceLife
         AddImplementation(services, typeof(THandler));
 
     public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.Handle<TCommand>(async (command, cancellationToken) =>
+        builder.HandleWithMetadata<TCommand, Unit>(async (command, cancellationToken) =>
         {
             var handler = FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
                 .GetRequiredKeyedService<ICommandHandler<TCommand>>(ServiceKey);
             await handler.Handle(command, cancellationToken).ConfigureAwait(false);
-        });
+            return Unit.Value;
+        }, new FluxRegistrationMetadata("dependency-injection", typeof(THandler).FullName, LifetimeName));
 }
 
 internal sealed class CommandHandlerFactoryRegistration<TCommand>(
@@ -656,12 +664,13 @@ internal sealed class CommandHandlerFactoryRegistration<TCommand>(
     public override void RegisterService(IServiceCollection services) => AddFactory(services, factory);
 
     public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.Handle<TCommand>(async (command, cancellationToken) =>
+        builder.HandleWithMetadata<TCommand, Unit>(async (command, cancellationToken) =>
         {
             var handler = FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
                 .GetRequiredKeyedService<ICommandHandler<TCommand>>(ServiceKey);
             await handler.Handle(command, cancellationToken).ConfigureAwait(false);
-        });
+            return Unit.Value;
+        }, new FluxRegistrationMetadata("dependency-injection-factory", null, LifetimeName));
 }
 
 internal sealed class EventHandlerRegistration<TEvent, THandler>(ServiceLifetime lifetime) :
@@ -677,12 +686,12 @@ internal sealed class EventHandlerRegistration<TEvent, THandler>(ServiceLifetime
         AddImplementation(services, typeof(THandler));
 
     public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.Subscribe<TEvent>(async (@event, cancellationToken) =>
+        builder.HandleEventWithMetadata<TEvent>(async (@event, cancellationToken) =>
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var handler = scope.ServiceProvider.GetRequiredKeyedService<IEventHandler<TEvent>>(ServiceKey);
             await handler.Handle(@event, cancellationToken).ConfigureAwait(false);
-        });
+        }, new FluxRegistrationMetadata("dependency-injection", typeof(THandler).FullName, LifetimeName));
 }
 
 internal sealed class EventHandlerFactoryRegistration<TEvent>(
@@ -693,12 +702,12 @@ internal sealed class EventHandlerFactoryRegistration<TEvent>(
     public override void RegisterService(IServiceCollection services) => AddFactory(services, factory);
 
     public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.Subscribe<TEvent>(async (@event, cancellationToken) =>
+        builder.HandleEventWithMetadata<TEvent>(async (@event, cancellationToken) =>
         {
             await using var scope = scopeFactory.CreateAsyncScope();
             var handler = scope.ServiceProvider.GetRequiredKeyedService<IEventHandler<TEvent>>(ServiceKey);
             await handler.Handle(@event, cancellationToken).ConfigureAwait(false);
-        });
+        }, new FluxRegistrationMetadata("dependency-injection-factory", null, LifetimeName));
 }
 
 internal sealed class BehaviorRegistration<TMessage, TResult, TBehavior>(ServiceLifetime lifetime) :
@@ -714,7 +723,10 @@ internal sealed class BehaviorRegistration<TMessage, TResult, TBehavior>(Service
         AddImplementation(services, typeof(TBehavior));
 
     public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.Use<TMessage, TResult>(new ScopedBehavior<TMessage, TResult>(ServiceKey, scopeOwner));
+        builder.UseWithMetadata<TMessage, TResult>(
+            new ScopedBehavior<TMessage, TResult>(ServiceKey, scopeOwner),
+            typeof(TBehavior).FullName!,
+            LifetimeName);
 }
 
 internal sealed class BehaviorFactoryRegistration<TMessage, TResult>(
@@ -726,7 +738,10 @@ internal sealed class BehaviorFactoryRegistration<TMessage, TResult>(
     public override void RegisterService(IServiceCollection services) => AddFactory(services, factory);
 
     public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.Use<TMessage, TResult>(new ScopedBehavior<TMessage, TResult>(ServiceKey, scopeOwner));
+        builder.UseWithMetadata<TMessage, TResult>(
+            new ScopedBehavior<TMessage, TResult>(ServiceKey, scopeOwner),
+            "DI behavior factory",
+            LifetimeName);
 }
 
 internal sealed class StreamBehaviorRegistration<TRequest, TItem, TBehavior>(ServiceLifetime lifetime) :
@@ -746,7 +761,10 @@ internal sealed class StreamBehaviorRegistration<TRequest, TItem, TBehavior>(Ser
         throw new InvalidOperationException("Streaming registrations must be applied to a streaming pipeline.");
 
     public void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.UseStream<TRequest, TItem>(new ScopedStreamBehavior<TRequest, TItem>(ServiceKey, scopeOwner));
+        builder.UseStreamWithMetadata<TRequest, TItem>(
+            new ScopedStreamBehavior<TRequest, TItem>(ServiceKey, scopeOwner),
+            typeof(TBehavior).FullName!,
+            LifetimeName);
 }
 
 internal sealed class StreamBehaviorFactoryRegistration<TRequest, TItem>(
@@ -762,7 +780,10 @@ internal sealed class StreamBehaviorFactoryRegistration<TRequest, TItem>(
         throw new InvalidOperationException("Streaming registrations must be applied to a streaming pipeline.");
 
     public void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
-        builder.UseStream<TRequest, TItem>(new ScopedStreamBehavior<TRequest, TItem>(ServiceKey, scopeOwner));
+        builder.UseStreamWithMetadata<TRequest, TItem>(
+            new ScopedStreamBehavior<TRequest, TItem>(ServiceKey, scopeOwner),
+            "DI stream behavior factory",
+            LifetimeName);
 }
 
 internal sealed class ScopedBehavior<TMessage, TResult>(object serviceKey, object scopeOwner) :
@@ -834,7 +855,9 @@ internal sealed class OpenBehaviorRegistration(Type implementationType, ServiceL
         var registration = (IOpenBehaviorPairRegistration)(Activator.CreateInstance(
             registrationType,
             ServiceKey,
-            scopeOwner) ?? throw new InvalidOperationException(
+            scopeOwner,
+            ImplementationType.FullName ?? ImplementationType.Name,
+            lifetime.ToString().ToLowerInvariant()) ?? throw new InvalidOperationException(
                 $"Could not create open behavior registration for '{messageType}'."));
         registration.Apply(builder);
     }
@@ -845,11 +868,18 @@ internal interface IOpenBehaviorPairRegistration
     void Apply(FluxBuilder builder);
 }
 
-internal sealed class OpenBehaviorPairRegistration<TMessage, TResult>(object serviceKey, object scopeOwner) :
+internal sealed class OpenBehaviorPairRegistration<TMessage, TResult>(
+    object serviceKey,
+    object scopeOwner,
+    string implementationType,
+    string lifetime) :
     IOpenBehaviorPairRegistration
 {
     public void Apply(FluxBuilder builder) =>
-        builder.Use<TMessage, TResult>(new ScopedBehavior<TMessage, TResult>(serviceKey, scopeOwner));
+        builder.UseWithMetadata<TMessage, TResult>(
+            new ScopedBehavior<TMessage, TResult>(serviceKey, scopeOwner),
+            implementationType,
+            lifetime);
 }
 
 internal interface IDispatchScopeRegistration
@@ -863,7 +893,10 @@ internal sealed class DispatchScopeRegistration<TMessage, TResult>(
     IDispatchScopeRegistration
 {
     public void Apply(FluxBuilder builder) =>
-        builder.Use<TMessage, TResult>(new DispatchScopeBehavior<TMessage, TResult>(scopeFactory, scopeOwner));
+        builder.UseWithMetadata<TMessage, TResult>(
+            new DispatchScopeBehavior<TMessage, TResult>(scopeFactory, scopeOwner),
+            "DI dispatch scope",
+            "PerDispatch");
 }
 
 internal sealed class DispatchScopeBehavior<TMessage, TResult>(
@@ -894,8 +927,10 @@ internal sealed class DispatchStreamScopeRegistration<TRequest, TItem>(
     where TRequest : IStreamRequest<TItem>
 {
     public void Apply(FluxBuilder builder) =>
-        builder.UseStream<TRequest, TItem>(
-            new DispatchStreamScopeBehavior<TRequest, TItem>(scopeFactory, scopeOwner));
+        builder.UseStreamWithMetadata<TRequest, TItem>(
+            new DispatchStreamScopeBehavior<TRequest, TItem>(scopeFactory, scopeOwner),
+            "DI stream dispatch scope",
+            "PerEnumeration");
 }
 
 internal sealed class DispatchStreamScopeBehavior<TRequest, TItem>(

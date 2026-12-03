@@ -3,7 +3,7 @@
 **High-performance Mediator, CQRS and Event Bus for .NET.**<br>
 **Modern messaging. Zero friction.**
 
-Sunmeat.Flux is an MIT-licensed .NET messaging library by Oleksandr Zahoruiko and sunmeat.dev. Its core is designed to work without a required dependency-injection container, telemetry, paid features, or runtime package dependencies.
+Sunmeat.Flux is an MIT-licensed .NET messaging library by Oleksandr Zahoruiko and sunmeat.dev. Its core is designed to work without a required dependency-injection container, telemetry SDK/exporter, paid features, or runtime package dependencies.
 
 ## Project status
 
@@ -31,6 +31,23 @@ dotnet test Sunmeat.Flux.sln
 ```
 
 Packages are not published to NuGet as part of this project setup.
+
+## Diagnostics and Architecture Map
+
+The core exposes opt-in `ActivitySource` and `Meter` instruments named `Sunmeat.Flux`. Activities are `flux.request`, `flux.stream`, and `flux.event.publish`. Metrics are `flux.requests`, `flux.request.duration` (milliseconds), `flux.request.errors`, `flux.request.cancellations`, `flux.event.publications`, and `flux.event.subscriber.errors`. Flux installs no listener, exporter, collector, or network sender; applications opt in by connecting their own diagnostics infrastructure. Instrument tags contain only message kind and dispatch mode, never payloads, identifiers, exception messages, or personal data.
+
+Install `Sunmeat.Flux.Diagnostics` to export the actual registry snapshot:
+
+```csharp
+using Sunmeat.Flux.Diagnostics;
+
+var architecture = flux.Describe(); // Does not execute handlers.
+var mermaid = architecture.ToMermaid();
+var json = architecture.ToJson();
+var markdown = architecture.ToMarkdown();
+```
+
+The Architecture Map includes registered message, handler, subscriber, and pipeline behavior nodes, dispatch modes, order, and known lifetimes. Global behavior applicability is marked as an inferred static relationship; other edges correspond to actual registrations. Only structural type/registration metadata is exported, never message instances or payloads. Mermaid and Markdown labels are escaped, and output ordering is deterministic. See the [working Architecture Map example](examples/ArchitectureMap/).
 
 ## Quick start
 

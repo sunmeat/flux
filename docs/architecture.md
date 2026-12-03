@@ -10,15 +10,17 @@ The core package includes a local typed dispatcher and event publisher. It does 
 Application
     ├── message and handler contracts ──> Sunmeat.Flux
     ├── optional registration adapter ──> Sunmeat.Flux.DependencyInjection
+    ├── optional diagnostics exporters ──> Sunmeat.Flux.Diagnostics
     └── optional source-generation tools ─> Sunmeat.Flux.Generators (future)
 
 Runtime dispatcher ──> Sunmeat.Flux contracts
 Event-bus adapters ───> event contracts / runtime abstractions
 ```
 
-- **Core contracts:** messages, handlers, mediator-facing interfaces, and pipeline contracts. The core library must not depend on a DI container, transport, logging provider, or telemetry SDK.
+- **Core contracts:** messages, handlers, mediator-facing interfaces, pipeline contracts, and inert standard .NET diagnostics instruments. The core library must not depend on a DI container, transport, logging provider, or telemetry SDK/exporter.
 - **Dispatch runtime:** the core `FluxBuilder` collects explicitly registered typed handlers and `Build` creates an immutable `FrozenDictionary` snapshot. The runtime resolves the concrete message type and dispatches through typed invoker interfaces. Core does not reference `IServiceProvider`, `dynamic`, `DynamicInvoke`, or `MethodInfo.Invoke`.
 - **Integration packages:** optional adapters own external framework dependencies. They must not make those dependencies flow transitively into the core package.
+- **Diagnostics:** `ActivitySource` and `Meter` are named `Sunmeat.Flux`; instruments do not install listeners or send data. `Sunmeat.Flux.Diagnostics` depends only on the core package and exports architecture snapshots without runtime handlers.
 - **Microsoft DI adapter:** the separate `Sunmeat.Flux.DependencyInjection` package references DI abstractions; the core package has no DI dependency.
 - **Event bus:** events are a distinct publish-only contract, not a request/reply operation. Routing uses the exact generic event type. Subscribers can be added and disposed safely while publications take an immutable snapshot. The default sequential fail-fast strategy returns a report with failed and skipped handlers; continue-on-error and bounded-parallel strategies are opt-in. Reports preserve exceptions and expose an explicit `ThrowIfFailed` operation. Durable delivery or a remote transport is a separate capability; local publishing does not imply persistence or exactly-once delivery.
 
@@ -48,6 +50,15 @@ caller -> StreamAsync -> ordered stream behaviors -> one stream handler -> lazy 
 ```
 
 `StreamAsync` does not invoke the handler or buffer results until enumeration starts. Each enumeration starts a new dispatch; cancellation from the dispatch call and enumerator is propagated. Consumers should dispose enumerators, including when stopping early, so iterator resources are released.
+
+## Diagnostics and Architecture Map
+
+- The core's `Sunmeat.Flux` `ActivitySource` and `Meter` record scalar/stream request counts, total handling duration, failures and cancellations, event publication attempts, and failed event subscriber invocations.
+- Activity names are `flux.request`, `flux.stream`, and `flux.event.publish`; metric names are `flux.requests`, `flux.request.duration` (milliseconds), `flux.request.errors`, `flux.request.cancellations`, `flux.event.publications`, and `flux.event.subscriber.errors`.
+- No listener, exporter, telemetry SDK, collector, or network sender is configured by Flux. Telemetry only flows when an application explicitly connects a listener/exporter. Activity and metric tags exclude payloads, message/trace/correlation identifiers, exception messages, and personal data.
+- `IFlux.Describe()` is provided as an extension method and reads the built runtime registry; it does not invoke handlers or resolve DI services. The snapshot contains only structural message/handler/subscriber/behavior metadata, known registration lifetimes, dispatch modes, and ordering.
+- The diagnostics package exports the snapshot as deterministic Mermaid, JSON, or Markdown. Registered nodes/edges are distinct from inferred applicability edges for global behaviors. Display strings are escaped; request/event values and handler execution are never inspected.
+- The working sample is in `examples/ArchitectureMap/`.
 
 ## Application pipeline
 

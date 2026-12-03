@@ -237,6 +237,18 @@ public sealed class FluxBuilder
         return this;
     }
 
+    internal FluxBuilder HandleWithMetadata<TRequest, TResult>(
+        Func<TRequest, CancellationToken, ValueTask<TResult>> handler,
+        FluxRegistrationMetadata metadata)
+        where TRequest : IRequest<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(
+            new RequestInvoker<TRequest, TResult>(handler, metadata: metadata),
+            GetHandlerKind<TRequest>());
+        return this;
+    }
+
     /// <summary>
     /// Registers a lazy asynchronous stream handler.
     /// </summary>
@@ -246,6 +258,55 @@ public sealed class FluxBuilder
     {
         ArgumentNullException.ThrowIfNull(handler);
         AddStream(new StreamInvoker<TRequest, TItem>(handler));
+        return this;
+    }
+
+    internal FluxBuilder HandleStreamWithMetadata<TRequest, TItem>(
+        Func<TRequest, CancellationToken, IAsyncEnumerable<TItem>> handler,
+        FluxRegistrationMetadata metadata)
+        where TRequest : IStreamRequest<TItem>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddStream(new StreamInvoker<TRequest, TItem>(handler, metadata: metadata));
+        return this;
+    }
+
+    internal FluxBuilder UseWithMetadata<TMessage, TResult>(
+        IFluxBehavior<TMessage, TResult> behavior,
+        string implementationType,
+        string? lifetime)
+    {
+        ArgumentNullException.ThrowIfNull(behavior);
+        GetMessageBehaviors(typeof(TMessage)).Add(
+            new ClosedBehaviorRegistration<TMessage, TResult>(behavior, implementationType, lifetime));
+        return this;
+    }
+
+    internal FluxBuilder UseStreamWithMetadata<TRequest, TItem>(
+        IFluxStreamBehavior<TRequest, TItem> behavior,
+        string implementationType,
+        string? lifetime)
+        where TRequest : IStreamRequest<TItem>
+    {
+        ArgumentNullException.ThrowIfNull(behavior);
+        if (!_streamMessageBehaviors.TryGetValue(typeof(TRequest), out var behaviors))
+        {
+            behaviors = new List<IStreamBehaviorRegistration>();
+            _streamMessageBehaviors.Add(typeof(TRequest), behaviors);
+        }
+
+        behaviors.Add(
+            new ClosedStreamBehaviorRegistration<TRequest, TItem>(behavior, implementationType, lifetime));
+        return this;
+    }
+
+    internal FluxBuilder HandleEventWithMetadata<TEvent>(
+        Func<TEvent, CancellationToken, ValueTask> handler,
+        FluxRegistrationMetadata metadata)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddEvent(new EventInvoker<TEvent>(handler, metadata));
         return this;
     }
 
@@ -353,7 +414,11 @@ public sealed class FluxBuilder
         where THandler : IRequestHandler<TRequest, TResult>, new()
     {
         AddRequest(new RequestInvoker<TRequest, TResult>(
-            (request, cancellationToken) => new THandler().Handle(request, cancellationToken)),
+            (request, cancellationToken) => new THandler().Handle(request, cancellationToken),
+            metadata: new FluxRegistrationMetadata(
+                "HandlerType",
+                typeof(THandler).FullName,
+                "PerDispatch")),
             GetHandlerKind<TRequest>());
         return this;
     }
@@ -365,7 +430,12 @@ public sealed class FluxBuilder
         where TRequest : IRequest<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        AddRequest(new RequestInvoker<TRequest, TResult>(handler.Handle), GetHandlerKind<TRequest>());
+        AddRequest(new RequestInvoker<TRequest, TResult>(
+            handler.Handle,
+            metadata: new FluxRegistrationMetadata(
+                "Instance",
+                handler.GetType().FullName,
+                "CallerOwned")), GetHandlerKind<TRequest>());
         return this;
     }
 
@@ -386,7 +456,7 @@ public sealed class FluxBuilder
             }
 
             return handler.Handle(request, cancellationToken);
-        }), GetHandlerKind<TRequest>());
+        }, metadata: new FluxRegistrationMetadata("Factory", null, "PerDispatch")), GetHandlerKind<TRequest>());
         return this;
     }
 
@@ -398,7 +468,11 @@ public sealed class FluxBuilder
         where THandler : IStreamRequestHandler<TRequest, TItem>, new()
     {
         AddStream(new StreamInvoker<TRequest, TItem>(
-            (request, cancellationToken) => new THandler().Handle(request, cancellationToken)));
+            (request, cancellationToken) => new THandler().Handle(request, cancellationToken),
+            metadata: new FluxRegistrationMetadata(
+                "HandlerType",
+                typeof(THandler).FullName,
+                "PerEnumeration")));
         return this;
     }
 
@@ -410,7 +484,12 @@ public sealed class FluxBuilder
         where TRequest : IStreamRequest<TItem>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        AddStream(new StreamInvoker<TRequest, TItem>(handler.Handle));
+        AddStream(new StreamInvoker<TRequest, TItem>(
+            handler.Handle,
+            metadata: new FluxRegistrationMetadata(
+                "Instance",
+                handler.GetType().FullName,
+                "CallerOwned")));
         return this;
     }
 
@@ -432,7 +511,7 @@ public sealed class FluxBuilder
             }
 
             return handler.Handle(request, cancellationToken);
-        }));
+        }, metadata: new FluxRegistrationMetadata("Factory", null, "PerEnumeration")));
         return this;
     }
 
@@ -444,7 +523,11 @@ public sealed class FluxBuilder
         where THandler : ICommandHandler<TCommand>, new()
     {
         AddRequest(new RequestInvoker<TCommand, Unit>(
-            (command, cancellationToken) => ToUnit(new THandler().Handle(command, cancellationToken))),
+            (command, cancellationToken) => ToUnit(new THandler().Handle(command, cancellationToken)),
+            metadata: new FluxRegistrationMetadata(
+                "HandlerType",
+                typeof(THandler).FullName,
+                "PerDispatch")),
             HandlerKind.Command);
         return this;
     }
@@ -457,7 +540,11 @@ public sealed class FluxBuilder
     {
         ArgumentNullException.ThrowIfNull(handler);
         AddRequest(new RequestInvoker<TCommand, Unit>(
-            (command, cancellationToken) => ToUnit(handler.Handle(command, cancellationToken))),
+            (command, cancellationToken) => ToUnit(handler.Handle(command, cancellationToken)),
+            metadata: new FluxRegistrationMetadata(
+                "Instance",
+                handler.GetType().FullName,
+                "CallerOwned")),
             HandlerKind.Command);
         return this;
     }
@@ -478,7 +565,7 @@ public sealed class FluxBuilder
             }
 
             return ToUnit(handler.Handle(command, cancellationToken));
-        }), HandlerKind.Command);
+        }, metadata: new FluxRegistrationMetadata("Factory", null, "PerDispatch")), HandlerKind.Command);
         return this;
     }
 
@@ -489,7 +576,12 @@ public sealed class FluxBuilder
         where TCommand : ICommand<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        AddRequest(new RequestInvoker<TCommand, TResult>(handler.Handle), HandlerKind.Command);
+        AddRequest(new RequestInvoker<TCommand, TResult>(
+            handler.Handle,
+            metadata: new FluxRegistrationMetadata(
+                "Instance",
+                handler.GetType().FullName,
+                "CallerOwned")), HandlerKind.Command);
         return this;
     }
 
@@ -511,7 +603,7 @@ public sealed class FluxBuilder
             }
 
             return handler.Handle(command, cancellationToken);
-        }), HandlerKind.Command);
+        }, metadata: new FluxRegistrationMetadata("Factory", null, "PerDispatch")), HandlerKind.Command);
         return this;
     }
 
@@ -522,7 +614,12 @@ public sealed class FluxBuilder
         where TQuery : IQuery<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        AddRequest(new RequestInvoker<TQuery, TResult>(handler.Handle), HandlerKind.Query);
+        AddRequest(new RequestInvoker<TQuery, TResult>(
+            handler.Handle,
+            metadata: new FluxRegistrationMetadata(
+                "Instance",
+                handler.GetType().FullName,
+                "CallerOwned")), HandlerKind.Query);
         return this;
     }
 
@@ -543,7 +640,7 @@ public sealed class FluxBuilder
             }
 
             return handler.Handle(query, cancellationToken);
-        }), HandlerKind.Query);
+        }, metadata: new FluxRegistrationMetadata("Factory", null, "PerDispatch")), HandlerKind.Query);
         return this;
     }
 
@@ -555,7 +652,11 @@ public sealed class FluxBuilder
         where THandler : IEventHandler<TEvent>, new()
     {
         AddEvent(new EventInvoker<TEvent>(
-            (message, cancellationToken) => new THandler().Handle(message, cancellationToken)));
+            (message, cancellationToken) => new THandler().Handle(message, cancellationToken),
+            new FluxRegistrationMetadata(
+                "HandlerType",
+                typeof(THandler).FullName,
+                "PerPublication")));
         return this;
     }
 
@@ -566,7 +667,12 @@ public sealed class FluxBuilder
         where TEvent : IEvent
     {
         ArgumentNullException.ThrowIfNull(handler);
-        AddEvent(new EventInvoker<TEvent>(handler.Handle));
+        AddEvent(new EventInvoker<TEvent>(
+            handler.Handle,
+            new FluxRegistrationMetadata(
+                "Instance",
+                handler.GetType().FullName,
+                "CallerOwned")));
         return this;
     }
 
@@ -587,7 +693,7 @@ public sealed class FluxBuilder
             }
 
             return handler.Handle(message, cancellationToken);
-        }));
+        }, new FluxRegistrationMetadata("Factory", null, "PerPublication")));
         return this;
     }
 

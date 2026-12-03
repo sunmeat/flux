@@ -3,7 +3,7 @@
 **Високопродуктивний Mediator, CQRS та Event Bus для .NET.**<br>
 **Modern messaging. Zero friction.**
 
-Sunmeat.Flux — бібліотека обміну повідомленнями для .NET під ліцензією MIT від Oleksandr Zahoruiko та sunmeat.dev. Ядро проєкту розробляється без обов'язкового контейнера впровадження залежностей, телеметрії, платних функцій чи залежностей часу виконання.
+Sunmeat.Flux — бібліотека обміну повідомленнями для .NET під ліцензією MIT від Oleksandr Zahoruiko та sunmeat.dev. Ядро проєкту не потребує обов'язкового DI-контейнера, telemetry SDK/exporter, платних функцій чи залежностей часу виконання.
 
 ## Стан проєкту
 
@@ -31,6 +31,23 @@ dotnet test Sunmeat.Flux.sln
 ```
 
 Публікація пакетів у NuGet не є частиною початкового налаштування проєкту.
+
+## Діагностика та Architecture Map
+
+Ядро надає opt-in інструменти `ActivitySource` і `Meter` з іменем `Sunmeat.Flux`. Activities: `flux.request`, `flux.stream`, `flux.event.publish`. Metrics: `flux.requests`, `flux.request.duration` (мілісекунди), `flux.request.errors`, `flux.request.cancellations`, `flux.event.publications` і `flux.event.subscriber.errors`. Flux не встановлює listener, exporter, collector або мережевий sender; застосунок сам підключає власну інфраструктуру діагностики. Теги містять лише вид повідомлення й режим диспетчеризації, ніколи не містять payload, ідентифікатори, повідомлення винятків чи персональні дані.
+
+Установіть `Sunmeat.Flux.Diagnostics`, щоб експортувати знімок фактичного реєстру:
+
+```csharp
+using Sunmeat.Flux.Diagnostics;
+
+var architecture = flux.Describe(); // Не викликає обробники.
+var mermaid = architecture.ToMermaid();
+var json = architecture.ToJson();
+var markdown = architecture.ToMarkdown();
+```
+
+Architecture Map включає зареєстровані вузли повідомлень, обробників, підписників і pipeline behaviors, режими диспетчеризації, порядок і відомі lifetimes. Застосовність глобальної поведінки позначена як виведений статичний зв'язок; решта ребер відповідають фактичним реєстраціям. Експортуються лише структурні дані типів/реєстрацій, ніколи — екземпляри повідомлень чи payload. Mermaid і Markdown labels екрануються, а порядок результату детермінований. Приклад, що запускається: [Architecture Map](examples/ArchitectureMap/).
 
 ## Короткий приклад
 

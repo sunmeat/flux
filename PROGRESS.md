@@ -1,22 +1,23 @@
 # Development progress
 
-## Current stage: Streaming requests
+## Current stage: Diagnostics and Architecture Map
 
 Completed:
 
-- Added `IStreamRequest<TItem>`, typed `IStreamRequestHandler<TRequest, TItem>`, and `ISender.StreamAsync` without changing scalar request APIs.
-- Added lazy stream handler registration for delegates, handler types, existing instances, and factories. Each enumeration starts a new dispatch; results are not buffered.
-- Added an immutable stream-handler registry and cached typed pipeline delegates, with global/per-message `IFluxStreamBehavior<TRequest, TItem>` support, deterministic ordering, before/after execution, and short-circuiting.
-- Propagated dispatch, enumerator, and parent cancellation tokens; streaming dispatch also honors existing recursion limits and cooperative timeout behavior. Enumerator disposal and handler exceptions propagate.
-- Added DI stream handler/behavior registrations and optional assembly scanning. Each enumeration owns an async DI scope through completion, cancellation, failure, or enumerator disposal; repeated enumeration creates a fresh scope.
-- Added tests for lazy execution, repeated enumeration, handler registration forms, deterministic middleware, short-circuiting, cancellation, timeout, errors during enumeration, early-break disposal, scoped DI lifetime/disposal, and assembly scanning.
-- Updated English/Ukrainian README and architecture documentation with lazy/re-enumeration and scope-lifetime semantics.
+- Added standard-library `ActivitySource` and `Meter` instrumentation for requests, streams, event publications, errors, cancellations, durations, and subscriber failures. Instrumentation is opt-in through normal .NET listeners; Flux does not install exporters or send telemetry automatically.
+- Kept telemetry free of payloads, identifiers, exception messages, and personal data.
+- Added `IFlux.Describe()` to snapshot the built registry without invoking handlers. The architecture description captures messages, handlers, subscribers, behavior ordering, dispatch mode, registration mode, and known lifetimes; inferred relationships are explicitly marked.
+- Added the separate `Sunmeat.Flux.Diagnostics` package with deterministic Mermaid, JSON, and Markdown exporters, including escaping and stable ordering.
+- Added an Architecture Map example and diagnostics tests for registry contents, non-execution, DI lifetimes, deterministic/escaped exports, metrics, and telemetry tag privacy.
+- Updated English/Ukrainian README and architecture documentation and the examples index.
 
 Validation:
 
-- `dotnet build Sunmeat.Flux.sln --configuration Release --no-restore`: passed for `net8.0`, `net9.0`, `net10.0`, and `net11.0`, with 0 warnings and 0 errors.
-- `dotnet test Sunmeat.Flux.sln --configuration Release --no-restore`: passed; 88 tests total (72 core + 16 DI integration), 0 failures, executed on `net10.0`.
-- Core source contains no `dynamic`, `DynamicInvoke`, or `MethodInfo.Invoke` usage.
+- `dotnet build Sunmeat.Flux.sln --configuration Release`: passed for all declared target frameworks (`net8.0`, `net9.0`, `net10.0`, `net11.0`), with 0 warnings and 0 errors.
+- `dotnet test Sunmeat.Flux.sln --configuration Release --no-build`: passed; 93 tests total (72 core + 16 DI integration + 5 diagnostics), 0 failures, executed on `net10.0`.
+- `dotnet run --project examples/ArchitectureMap/ArchitectureMap.csproj --configuration Release --no-build`: passed and emitted Mermaid, JSON, and Markdown maps.
+- `dotnet pack src/Sunmeat.Flux.Diagnostics/Sunmeat.Flux.Diagnostics.csproj --configuration Release --no-build`: passed; package and symbols package created locally only. Nothing was published.
+- `git diff --check`: passed.
 
 Not implemented yet:
 
