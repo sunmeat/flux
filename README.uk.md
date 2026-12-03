@@ -7,7 +7,7 @@ Sunmeat.Flux — бібліотека обміну повідомленнями 
 
 ## Стан проєкту
 
-Ядро mediator, CQRS, конвеєр запитів і локальний Event Bus реалізовані з типізованими обробниками, кешованими middleware-делегатами, незмінними реєстрами/контекстами, скасуванням і обмеженою паралельною публікацією. Необов'язкова інтеграція з DI, віддалені або довговічні транспорти подій і production-бенчмарки ще не реалізовані.
+Ядро mediator, CQRS, конвеєр запитів і локальний Event Bus реалізовані з типізованими обробниками, кешованими middleware-делегатами, незмінними реєстрами/контекстами, скасуванням і обмеженою паралельною публікацією. Інтеграція з Microsoft DI доступна окремим пакетом `Sunmeat.Flux.DependencyInjection`. Віддалені або довговічні транспорти подій і production-бенчмарки ще не реалізовані.
 
 Проєкт оголошує цільові платформи `net8.0`, `net9.0`, `net10.0` і `net11.0`. Стабільні SDK для всіх чотирьох цільових версій доступні; підтримка .NET 8 і .NET 9 завершилася 10 листопада 2026 року. Статус перевірки та джерела наведені в [документі архітектури](docs/uk/architecture.md).
 
@@ -50,6 +50,25 @@ public sealed record ChangeName(string Name) : ICommand;
 ```
 
 Обробники можуть бути синхронними або повертати `ValueTask<TResult>`/`ValueTask`. Наявний обробник реєструється через `Register<TRequest, TResult>(handler)`, тип — через `Register<TRequest, TResult, THandler>()`, фабрика — через `Register<TRequest, TResult>(() => handler)`. Типи обробників і фабрики створюють обробник для кожного виклику; екземпляри повторно використовуються. Ядро не залежить від DI.
+
+## Microsoft.Extensions.DependencyInjection
+
+Установіть `Sunmeat.Flux.DependencyInjection`, щоб необов'язково підключити Microsoft DI; ядро залишається придатним до використання без нього.
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Sunmeat.Flux.DependencyInjection;
+
+services.AddFlux(options => options
+    .RegisterHandler<GetGreeting, string, GetGreetingHandler>(ServiceLifetime.Scoped)
+    .RegisterBehavior<GetGreeting, string, TimingBehavior>(ServiceLifetime.Transient)
+    .Scan(typeof(AnotherHandler).Assembly));
+
+var sender = serviceProvider.GetRequiredService<ISender>();
+var greeting = await sender.QueryAsync<string>(new GetGreeting("Flux"));
+```
+
+`AddFlux` реєструє singleton-диспетчер, який зберігає лише `IServiceScopeFactory`, а не root provider. Для кожної диспетчеризації запиту створюється async DI scope, спільний для поведінок і обробника; кожен виклик підписника події отримує окремий scope. Тому scoped-сервіси обмежені однією диспетчеризацією запиту чи обробником події, включно з конкурентними й вкладеними викликами. Transient і singleton дотримуються правил володіння та звільнення Microsoft DI. `RegisterHandler`, `RegisterCommandHandler`, `RegisterEventHandler` і `RegisterBehavior` підтримують фабрики з provider: scoped/transient-фабрики отримують provider scope виклику, singleton-фабрики дотримуються root lifetime контейнера. Поведінки виконуються в порядку реєстрації. Сканування вимкнене за замовчуванням; для знайдених типів стандартний lifetime — scoped. Публікація подій за замовчуванням послідовна fail-fast; bounded parallel створює окремий scope для кожного виклику підписника.
 
 ## Application pipeline
 

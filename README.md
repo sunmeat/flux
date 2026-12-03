@@ -7,7 +7,7 @@ Sunmeat.Flux is an MIT-licensed .NET messaging library by Oleksandr Zahoruiko an
 
 ## Project status
 
-The core mediator, CQRS, request pipeline, and local Event Bus are implemented with typed handlers, cached middleware delegates, immutable registries/contexts, cancellation, and bounded event publication. Optional DI integration, remote or durable event transports, and production benchmarks are not implemented yet.
+The core mediator, CQRS, request pipeline, and local Event Bus are implemented with typed handlers, cached middleware delegates, immutable registries/contexts, cancellation, and bounded event publication. Microsoft DI integration is available as the separate `Sunmeat.Flux.DependencyInjection` package. Remote or durable event transports and production benchmarks are not implemented yet.
 
 The project declares target frameworks `net8.0`, `net9.0`, `net10.0`, and `net11.0`. SDK releases for all four target versions are available; .NET 8 and .NET 9 reached end of support on November 10, 2026. See [the architecture and framework notes](docs/architecture.md) for validation status and references.
 
@@ -50,6 +50,25 @@ public sealed record ChangeName(string Name) : ICommand;
 ```
 
 Handlers can be synchronous or return `ValueTask<TResult>`/`ValueTask`. Register an existing handler instance with `Register<TRequest, TResult>(handler)`, a handler type with `Register<TRequest, TResult, THandler>()`, or a factory with `Register<TRequest, TResult>(() => handler)`. Handler types and factories create a handler per dispatch; instances are reused. The core package has no DI dependency.
+
+## Microsoft.Extensions.DependencyInjection
+
+Install `Sunmeat.Flux.DependencyInjection` to opt in to Microsoft DI; the core package remains usable without it.
+
+```csharp
+using Microsoft.Extensions.DependencyInjection;
+using Sunmeat.Flux.DependencyInjection;
+
+services.AddFlux(options => options
+    .RegisterHandler<GetGreeting, string, GetGreetingHandler>(ServiceLifetime.Scoped)
+    .RegisterBehavior<GetGreeting, string, TimingBehavior>(ServiceLifetime.Transient)
+    .Scan(typeof(AnotherHandler).Assembly));
+
+var sender = serviceProvider.GetRequiredService<ISender>();
+var greeting = await sender.QueryAsync<string>(new GetGreeting("Flux"));
+```
+
+`AddFlux` registers a singleton dispatcher that retains only `IServiceScopeFactory`, never the root provider. Each request dispatch creates an async DI scope shared by its behaviors and handler; each event-subscriber invocation gets its own scope. Scoped services are therefore scoped to one request dispatch or event handler, including concurrent and nested dispatches. Transient and singleton lifetimes follow Microsoft DI ownership and disposal rules. `RegisterHandler`, `RegisterCommandHandler`, `RegisterEventHandler`, and `RegisterBehavior` support provider-aware factories; scoped/transient factories receive the invocation scope provider, while singleton factories follow the container's root-lifetime rules. Behaviors execute in registration order. Assembly scanning is opt-in and scanned types default to scoped lifetime. Event publication remains sequential fail-fast by default; bounded parallel publication creates an independent scope per subscriber invocation.
 
 ## Application pipeline
 

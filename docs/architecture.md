@@ -9,7 +9,7 @@ The core package includes a local typed dispatcher and event publisher. It does 
 ```text
 Application
     ├── message and handler contracts ──> Sunmeat.Flux
-    ├── optional registration adapter ──> Sunmeat.Flux.DependencyInjection (future)
+    ├── optional registration adapter ──> Sunmeat.Flux.DependencyInjection
     └── optional source-generation tools ─> Sunmeat.Flux.Generators (future)
 
 Runtime dispatcher ──> Sunmeat.Flux contracts
@@ -17,8 +17,9 @@ Event-bus adapters ───> event contracts / runtime abstractions
 ```
 
 - **Core contracts:** messages, handlers, mediator-facing interfaces, and pipeline contracts. The core library must not depend on a DI container, transport, logging provider, or telemetry SDK.
-- **Dispatch runtime:** the `FluxBuilder` collects explicitly registered typed handlers and `Build` creates an immutable `FrozenDictionary` snapshot. The runtime resolves the concrete message type and dispatches through typed invoker interfaces. `IServiceProvider`, `dynamic`, `DynamicInvoke`, and `MethodInfo.Invoke` are not used.
+- **Dispatch runtime:** the core `FluxBuilder` collects explicitly registered typed handlers and `Build` creates an immutable `FrozenDictionary` snapshot. The runtime resolves the concrete message type and dispatches through typed invoker interfaces. Core does not reference `IServiceProvider`, `dynamic`, `DynamicInvoke`, or `MethodInfo.Invoke`.
 - **Integration packages:** optional adapters own external framework dependencies. They must not make those dependencies flow transitively into the core package.
+- **Microsoft DI adapter:** the separate `Sunmeat.Flux.DependencyInjection` package references DI abstractions; the core package has no DI dependency.
 - **Event bus:** events are a distinct publish-only contract, not a request/reply operation. Routing uses the exact generic event type. Subscribers can be added and disposed safely while publications take an immutable snapshot. The default sequential fail-fast strategy returns a report with failed and skipped handlers; continue-on-error and bounded-parallel strategies are opt-in. Reports preserve exceptions and expose an explicit `ThrowIfFailed` operation. Durable delivery or a remote transport is a separate capability; local publishing does not imply persistence or exactly-once delivery.
 
 ## Message model and flow
@@ -51,6 +52,18 @@ caller -> sender -> ordered behavior pipeline -> one registered request handler 
 - A cooperative timeout links the caller token to a timeout token passed through behaviors and handlers. It cannot forcibly stop code that ignores cancellation. Timeout expiry is represented as `FluxTimeoutException`, while caller cancellation remains cancellation.
 - `FluxContext` is immutable and carries `MessageId`, `CorrelationId`, `CausationId`, and dispatch depth. A root call generates a new message/correlation ID; nested dispatch inherits context through an `AsyncLocal` execution scope or can pass `context.CreateChild()` explicitly. Parent cancellation flows into nested calls. The scope restores its prior value before returning to the caller, including incomplete operations, so parallel dispatches do not share context state.
 - `MaxDispatchDepth` bounds nested dispatch. Calls deeper than the configured maximum throw `FluxRecursionLimitException` before entering their behavior pipeline.
+
+## Microsoft.Extensions.DependencyInjection integration
+
+- `AddFlux` registers one singleton `IFlux`, with `ISender`, `IPublisher`, and `IEventBus` resolving to that same dispatcher. The singleton retains an `IServiceScopeFactory`, never the root `IServiceProvider`; repeated `AddFlux` calls on one service collection fail explicitly.
+- `FluxOptions.RegisterHandler`, `RegisterCommandHandler`, `RegisterEventHandler`, and `RegisterBehavior` accept implementation types or provider-aware factories and a Microsoft `ServiceLifetime`. Optional `Scan` discovers closed handlers/behaviors and open generic behaviors, can filter scanned types, and defaults scanned implementations to scoped lifetime.
+- Typed and open-generic DI behaviors run in the registration order configured through `FluxOptions`; the first registration is the outer middleware.
+- Each request dispatch creates an `AsyncServiceScope` shared by its behaviors and request handler; each event-subscriber invocation gets an independent scope. A scope remains alive until the dispatch/handler finishes and is disposed asynchronously. Synchronous `IDisposable` and asynchronous `IAsyncDisposable` components are both disposed by the DI scope. Bounded-parallel event handlers each own a separate scope; default event publication stays sequential fail-fast.
+- DI behaviors resolve from the current request-dispatch scope. Nested requests create a child dispatch scope and restore the parent's scope after completion. Behavior instances and scoped dependencies are not stored in the core pipeline delegate cache.
+- The ambient DI scope is associated with its Flux registration owner so nested calls between separate Flux containers cannot resolve handlers from the wrong provider.
+- Every DI registration is resolved by a unique keyed service registration. This preserves distinct event handlers and behavior registrations even when they share the same service interface. Scoped/transient factory delegates receive the corresponding invocation scope's provider; singleton factories follow normal container root-lifetime rules.
+- Transient instances are tracked/disposed by their invocation scope; scoped instances live for that one invocation scope; singleton instances remain owned by the root container and are shared across invocations. As usual, singleton handlers/behaviors must be thread-safe and must not depend on scoped services.
+- The integration tests build providers with scope validation enabled and cover concurrent and nested request dispatch, factory provider scope, all three lifetimes, shared request behavior/handler scopes, per-event scopes, bounded-parallel publication, and both disposal patterns.
 
 The intended event path is:
 
@@ -102,5 +115,5 @@ The foundation follows the repository organization and shared build-property pat
 
 ## Next architectural increments
 
-1. Add optional DI/source-generated registration without changing the dependency-free core.
+1. Add source-generated registration without changing the dependency-free core.
 2. Add examples, benchmark baselines, and verified CI coverage for all target frameworks.
