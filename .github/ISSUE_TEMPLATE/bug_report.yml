@@ -1,0 +1,16 @@
+name: Bug report
+description: Report a reproducible issue in Sunmeat.Flux
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Commit and environment
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction and expected behavior
+      description: Remove secrets and personal data. Report vulnerabilities privately.
+    validations:
+      required: true
