@@ -1,6 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <PublishAot Condition="'$(FluxNativeSmoke)' == 'true'">true</PublishAot>
+    <PublishTrimmed Condition="'$(FluxTrimSmoke)' == 'true'">true</PublishTrimmed>
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>

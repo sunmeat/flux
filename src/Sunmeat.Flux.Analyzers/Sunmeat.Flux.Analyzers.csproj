@@ -21,7 +21,7 @@
     <None Include="../../README.md" Pack="true" PackagePath="/" />
     <None Include="../../LICENSE" Pack="true" PackagePath="/" />
   </ItemGroup>
-  <Target Name="BuildAnalyzerCodeFixes" BeforeTargets="Pack">
+  <Target Name="BuildAnalyzerCodeFixes" BeforeTargets="Pack" Condition="'$(NoBuild)' != 'true'">
     <MSBuild Projects="../Sunmeat.Flux.Analyzers.CodeFixes/Sunmeat.Flux.Analyzers.CodeFixes.csproj"
              Targets="Build"
              Properties="Configuration=$(Configuration)" />

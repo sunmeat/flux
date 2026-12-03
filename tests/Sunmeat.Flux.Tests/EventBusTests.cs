@@ -74,9 +74,9 @@ public sealed class EventBusTests
         var firstFailure = new InvalidOperationException("first");
         var thirdFailure = new ArgumentException("third");
         var flux = Flux.Create(new EventPublicationOptions
-            {
-                Strategy = EventPublicationStrategy.SequentialContinueOnError
-            })
+        {
+            Strategy = EventPublicationStrategy.SequentialContinueOnError
+        })
             .Subscribe<PublishedEvent>((_, _) => ValueTask.FromException(firstFailure))
             .SubscribeSync<PublishedEvent>(_ => calls++)
             .SubscribeSync<PublishedEvent>(_ => throw thirdFailure)
@@ -106,10 +106,10 @@ public sealed class EventBusTests
         var maximumActive = 0;
         var completionOrder = new ConcurrentQueue<int>();
         var bus = Flux.Create(new EventPublicationOptions
-            {
-                Strategy = EventPublicationStrategy.BoundedParallel,
-                MaxDegreeOfParallelism = 3
-            })
+        {
+            Strategy = EventPublicationStrategy.BoundedParallel,
+            MaxDegreeOfParallelism = 3
+        })
             .Build() as IEventBus;
         Assert.NotNull(bus);
 
@@ -142,10 +142,10 @@ public sealed class EventBusTests
         var active = 0;
         var maximumActive = 0;
         var bus = Flux.Create(new EventPublicationOptions
-            {
-                Strategy = EventPublicationStrategy.BoundedParallel,
-                MaxDegreeOfParallelism = 2
-            })
+        {
+            Strategy = EventPublicationStrategy.BoundedParallel,
+            MaxDegreeOfParallelism = 2
+        })
             .SubscribeSync<PublishedEvent>(_ => BlockUntilBothWorkersStart())
             .SubscribeSync<PublishedEvent>(_ => BlockUntilBothWorkersStart())
             .Build();
@@ -184,10 +184,10 @@ public sealed class EventBusTests
         var first = new InvalidOperationException("first");
         var second = new ArgumentException("second");
         var bus = Flux.Create(new EventPublicationOptions
-            {
-                Strategy = EventPublicationStrategy.BoundedParallel,
-                MaxDegreeOfParallelism = 2
-            })
+        {
+            Strategy = EventPublicationStrategy.BoundedParallel,
+            MaxDegreeOfParallelism = 2
+        })
             .SubscribeSync<PublishedEvent>(_ => throw first)
             .SubscribeSync<PublishedEvent>(_ => throw second)
             .Build();
@@ -223,9 +223,9 @@ public sealed class EventBusTests
         using var source = new CancellationTokenSource();
         var thirdCalled = false;
         var bus = Flux.Create(new EventPublicationOptions
-            {
-                Strategy = EventPublicationStrategy.SequentialContinueOnError
-            })
+        {
+            Strategy = EventPublicationStrategy.SequentialContinueOnError
+        })
             .Subscribe<PublishedEvent>((_, _) =>
             {
                 source.Cancel();
@@ -277,10 +277,10 @@ public sealed class EventBusTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var bus = Flux.Create(new EventPublicationOptions
-            {
-                Strategy = EventPublicationStrategy.BoundedParallel,
-                MaxDegreeOfParallelism = 1
-            })
+        {
+            Strategy = EventPublicationStrategy.BoundedParallel,
+            MaxDegreeOfParallelism = 1
+        })
             .Subscribe<PublishedEvent>(async (_, _) =>
             {
                 started.TrySetResult();

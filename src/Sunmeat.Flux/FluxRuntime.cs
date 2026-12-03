@@ -12,6 +12,8 @@ internal interface IRequestInvoker
 
     Type ResponseType { get; }
 
+    HandlerKind Kind { get; }
+
     FluxRegistrationMetadata Metadata { get; }
 
     IReadOnlyList<FluxBehaviorMetadata> Behaviors { get; }
@@ -48,6 +50,13 @@ internal sealed class RequestInvoker<TRequest, TResult> : IRequestInvoker<TResul
         Metadata = metadata ?? new FluxRegistrationMetadata("Delegate", Lifetime: "PerDispatcher");
         Behaviors = behaviors ?? Array.Empty<FluxBehaviorMetadata>();
     }
+
+    internal static HandlerKind MessageKind =>
+        typeof(ICommand<TResult>).IsAssignableFrom(typeof(TRequest)) || typeof(ICommand).IsAssignableFrom(typeof(TRequest))
+            ? HandlerKind.Command
+            : typeof(IQuery<TResult>).IsAssignableFrom(typeof(TRequest)) ? HandlerKind.Query : HandlerKind.Request;
+
+    public HandlerKind Kind => MessageKind;
 
     public Type MessageType => typeof(TRequest);
 
@@ -407,6 +416,7 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
     private readonly FrozenDictionary<Type, IStreamInvoker> _streamHandlers;
     private readonly ConcurrentDictionary<Type, EventSubscriptionSet> _eventHandlers = new();
     private readonly EventPublicationOptions _eventPublicationOptions;
+    private readonly FluxRuntimeOptions _runtimeOptions;
 
     internal FluxRuntime(
         FrozenDictionary<Type, IRequestInvoker> requestHandlers,
@@ -432,6 +442,7 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
         _requestHandlers = boundHandlers.ToFrozenDictionary();
         _streamHandlers = streamHandlers;
         _eventPublicationOptions = eventPublicationOptions;
+        _runtimeOptions = runtimeOptions;
         foreach (var (eventType, handlers) in eventHandlers)
         {
             _eventHandlers.TryAdd(eventType, new EventSubscriptionSet(handlers));
@@ -551,12 +562,12 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
         List<FluxArchitectureEdge> edges)
     {
         var typeName = GetTypeName(messageType);
-        var messageKind = typeof(ICommand<>).IsAssignableFromGeneric(messageType)
-            || typeof(ICommand).IsAssignableFrom(messageType)
-            ? "command"
-            : typeof(IQuery<>).IsAssignableFromGeneric(messageType)
-                ? "query"
-                : "request";
+        var messageKind = invoker.Kind switch
+        {
+            HandlerKind.Command => "command",
+            HandlerKind.Query => "query",
+            _ => "request"
+        };
         var messageId = $"message:{messageKind}:{typeName}";
         nodes.TryAdd(messageId, new FluxArchitectureNode(
             messageId,
@@ -696,8 +707,16 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
         var handlers = subscriptions?.Snapshot ?? Array.Empty<EventSubscriptionEntry>();
 
         var measurement = FluxDiagnostics.StartPublication();
+        var linkedCancellation = InheritCancellation(ref cancellationToken);
         try
         {
+            var context = FluxDispatchScope.CurrentContext?.CreateChild() ?? FluxContext.Create();
+            if (context.DispatchDepth > _runtimeOptions.MaxDispatchDepth)
+            {
+                throw new FluxRecursionLimitException(_runtimeOptions.MaxDispatchDepth, context.DispatchDepth);
+            }
+
+            using var scope = FluxDispatchScope.Enter(context, cancellationToken);
             var operation = _eventPublicationOptions.Strategy switch
             {
                 EventPublicationStrategy.SequentialFailFast =>
@@ -712,6 +731,12 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
                     "Unknown event publication strategy.")
             };
 
+            if (linkedCancellation is not null)
+            {
+                operation = DisposeLinkedCancellation(operation, linkedCancellation);
+                linkedCancellation = null;
+            }
+
             if (operation.IsCompletedSuccessfully)
             {
                 var report = operation.GetAwaiter().GetResult();
@@ -724,6 +749,7 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
         }
         catch (Exception exception)
         {
+            linkedCancellation?.Dispose();
             measurement.Fail(exception);
             measurement.Dispose();
             throw;
@@ -772,22 +798,7 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
         FluxContext? context)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var parentCancellationToken = FluxDispatchScope.CurrentCancellationToken;
-        CancellationTokenSource? linkedCancellation = null;
-        if (parentCancellationToken.CanBeCanceled && parentCancellationToken != cancellationToken)
-        {
-            if (cancellationToken.CanBeCanceled)
-            {
-                linkedCancellation = CancellationTokenSource.CreateLinkedTokenSource(
-                    parentCancellationToken,
-                    cancellationToken);
-                cancellationToken = linkedCancellation.Token;
-            }
-            else
-            {
-                cancellationToken = parentCancellationToken;
-            }
-        }
+        var linkedCancellation = InheritCancellation(ref cancellationToken);
 
         try
         {
@@ -1054,6 +1065,25 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
         }
     }
 
+    private static CancellationTokenSource? InheritCancellation(ref CancellationToken token)
+    {
+        var parent = FluxDispatchScope.CurrentCancellationToken;
+        if (!parent.CanBeCanceled || parent == token)
+        {
+            return null;
+        }
+
+        if (!token.CanBeCanceled)
+        {
+            token = parent;
+            return null;
+        }
+
+        var linked = CancellationTokenSource.CreateLinkedTokenSource(parent, token);
+        token = linked.Token;
+        return linked;
+    }
+
     private static ValueTask<TResult> DisposeLinkedCancellation<TResult>(
         ValueTask<TResult> operation,
         CancellationTokenSource linkedCancellation)
@@ -1251,9 +1281,8 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
         var workers = new Task[workerCount];
         for (var worker = 0; worker < workers.Length; worker++)
         {
-            workers[worker] = Task.Run(() =>
-                ParallelWorker(@event, handlers, results, cancellationToken, () =>
-                    Interlocked.Increment(ref nextIndex)));
+            workers[worker] = ParallelWorker(@event, handlers, results, cancellationToken, () =>
+                Interlocked.Increment(ref nextIndex));
         }
 
         await Task.WhenAll(workers).ConfigureAwait(false);
@@ -1268,6 +1297,9 @@ internal sealed class FluxRuntime : IFlux, IFluxArchitectureProvider
         Func<int> getNextIndex)
         where TEvent : IEvent
     {
+        // Each worker must start independently even when a handler completes synchronously or blocks.
+        await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+
         while (true)
         {
             var index = getNextIndex();

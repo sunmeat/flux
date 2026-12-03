@@ -115,8 +115,8 @@ public sealed class PublicationReport
     /// <summary>Gets all handler failures as an aggregate exception, if any occurred.</summary>
     public AggregateException? AggregateException { get; }
 
-    /// <summary>Gets whether all subscribers completed successfully (or none were registered).</summary>
-    public bool Succeeded => _results.All(result => result.Status == PublicationStatus.Succeeded);
+    /// <summary>Gets whether the publication was not canceled and all subscribers completed successfully.</summary>
+    public bool Succeeded => !CancellationRequested && _results.All(result => result.Status == PublicationStatus.Succeeded);
 
     /// <summary>
     /// Throws an aggregate exception for handler failures, or an operation-canceled exception

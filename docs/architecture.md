@@ -1,8 +1,8 @@
 # Architecture
 
-## Scope of this foundation
+## Runtime and optional packages
 
-The core package includes a local typed dispatcher and event publisher. It does not include handler discovery, DI integration, durable delivery, or remote transports. Runtime behavior and target frameworks should be described only to the extent they have been implemented and tested.
+The core package contains the typed dispatcher and local event publisher. Optional projects provide Microsoft DI, generated registrations, diagnostics, and test tools.
 
 ## Architectural boundaries
 
@@ -11,7 +11,7 @@ Application
     ├── message and handler contracts ──> Sunmeat.Flux
     ├── optional registration adapter ──> Sunmeat.Flux.DependencyInjection
     ├── optional diagnostics exporters ──> Sunmeat.Flux.Diagnostics
-    └── optional source-generation tools ─> Sunmeat.Flux.Generators (future)
+    └── optional source-generation tools ─> Sunmeat.Flux.Generators
 
 Runtime dispatcher ──> Sunmeat.Flux contracts
 Event-bus adapters ───> event contracts / runtime abstractions
@@ -22,7 +22,7 @@ Event-bus adapters ───> event contracts / runtime abstractions
 - **Integration packages:** optional adapters own external framework dependencies. They must not make those dependencies flow transitively into the core package.
 - **Diagnostics:** `ActivitySource` and `Meter` are named `Sunmeat.Flux`; instruments do not install listeners or send data. `Sunmeat.Flux.Diagnostics` depends only on the core package and exports architecture snapshots without runtime handlers.
 - **Microsoft DI adapter:** the separate `Sunmeat.Flux.DependencyInjection` package references DI abstractions; the core package has no DI dependency.
-- **Event bus:** events are a distinct publish-only contract, not a request/reply operation. Routing uses the exact generic event type. Subscribers can be added and disposed safely while publications take an immutable snapshot. The default sequential fail-fast strategy returns a report with failed and skipped handlers; continue-on-error and bounded-parallel strategies are opt-in. Reports preserve exceptions and expose an explicit `ThrowIfFailed` operation. Durable delivery or a remote transport is a separate capability; local publishing does not imply persistence or exactly-once delivery.
+- **Event bus:** events are a distinct publish-only contract, not a request/reply operation. Routing uses the exact generic event type. Subscribers can be added and disposed safely while publications take an immutable snapshot. The default sequential fail-fast strategy returns a report with failed and skipped handlers; continue-on-error and bounded-parallel strategies are opt-in. Reports preserve exceptions and expose an explicit `ThrowIfFailed` operation. Publication participates in the nesting limit and inherits the caller’s cancellation and correlation. Bounded publication starts a fixed number of independent workers for synchronous and asynchronous handlers. Local publishes are held in process memory.
 
 ## Message model and flow
 

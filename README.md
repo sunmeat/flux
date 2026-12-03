@@ -1,71 +1,29 @@
+![Sunmeat.Flux logo](https://raw.githubusercontent.com/sunmeat/flux/main/docs/flux.png)
+
 # Sunmeat.Flux
 
-**High-performance Mediator, CQRS and Event Bus for .NET.**<br>
 **Modern messaging. Zero friction.**
 
-Sunmeat.Flux is an MIT-licensed .NET messaging library by Oleksandr Zahoruiko and sunmeat.dev. Its core is designed to work without a required dependency-injection container, telemetry SDK/exporter, paid features, or runtime package dependencies.
+Send typed commands and queries, stream results, and publish local events through one .NET API.
 
-## Project status
+[![CI](https://github.com/sunmeat/flux/actions/workflows/ci.yml/badge.svg)](https://github.com/sunmeat/flux/actions/workflows/ci.yml)
+[![MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/sunmeat/flux/blob/main/LICENSE)
+[![.NET](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010%20%7C%2011-512BD4?logo=dotnet)](https://github.com/sunmeat/flux/blob/main/docs/compatibility.md)
+[![Support development](https://img.shields.io/badge/Support_development-EA4AAA?logo=githubsponsors&logoColor=white)](https://sunmeat.dev/support)
 
-The core mediator, CQRS, request pipeline, and local Event Bus are implemented with typed handlers, cached middleware delegates, immutable registries/contexts, cancellation, and bounded event publication. Microsoft DI integration is available as the separate `Sunmeat.Flux.DependencyInjection` package. Remote or durable event transports and production benchmarks are not implemented yet.
+[Українська](https://github.com/sunmeat/flux/blob/main/README.uk.md)
 
-The project declares target frameworks `net8.0`, `net9.0`, `net10.0`, and `net11.0`. SDK releases for all four target versions are available; .NET 8 and .NET 9 reached end of support on November 10, 2026. See [the architecture and framework notes](docs/architecture.md) for validation status and references.
+## Install
 
-## Repository layout
+The source builds version **1.0.0**. Install from a local NuGet feed after building the packages.
 
-- `src/` — library projects.
-- `tests/` — automated tests.
-- `examples/` — runnable usage examples.
-- `benchmarks/` — performance benchmarks.
-- `docs/` — English documentation.
-- `docs/uk/` — Ukrainian documentation.
-- `scripts/` — development and CI helper scripts.
-
-## Build and test
-
-Requires the stable .NET SDK `11.0.100` or a later feature-band SDK in the 11.0 channel.
-
-```sh
-dotnet build Sunmeat.Flux.sln
-dotnet test Sunmeat.Flux.sln
+```shell
+dotnet pack Sunmeat.Flux.sln -c Release -o artifacts
+dotnet nuget add source /absolute/path/to/flux/artifacts --name FluxLocal
+dotnet add package Sunmeat.Flux --version 1.0.0 --source /absolute/path/to/flux/artifacts
 ```
 
-Packages are not published to NuGet as part of this project setup.
-
-## Diagnostics and Architecture Map
-
-The core exposes opt-in `ActivitySource` and `Meter` instruments named `Sunmeat.Flux`. Activities are `flux.request`, `flux.stream`, and `flux.event.publish`. Metrics are `flux.requests`, `flux.request.duration` (milliseconds), `flux.request.errors`, `flux.request.cancellations`, `flux.event.publications`, and `flux.event.subscriber.errors`. Flux installs no listener, exporter, collector, or network sender; applications opt in by connecting their own diagnostics infrastructure. Instrument tags contain only message kind and dispatch mode, never payloads, identifiers, exception messages, or personal data.
-
-Install `Sunmeat.Flux.Diagnostics` to export the actual registry snapshot:
-
-```csharp
-using Sunmeat.Flux.Diagnostics;
-
-var architecture = flux.Describe(); // Does not execute handlers.
-var mermaid = architecture.ToMermaid();
-var json = architecture.ToJson();
-var markdown = architecture.ToMarkdown();
-```
-
-The Architecture Map includes registered message, handler, subscriber, and pipeline behavior nodes, dispatch modes, order, and known lifetimes. Global behavior applicability is marked as an inferred static relationship; other edges correspond to actual registrations. Only structural type/registration metadata is exported, never message instances or payloads. Mermaid and Markdown labels are escaped, and output ordering is deterministic. See the [working Architecture Map example](examples/ArchitectureMap/).
-
-## Compile-time handler registration
-
-Reference `Sunmeat.Flux.Generators` as an analyzer to generate typed registrations for concrete handlers with public parameterless constructors:
-
-```csharp
-var flux = Flux.Create()
-    .AddGeneratedHandlers()
-    .Build();
-```
-
-The incremental generator supports request/command, event, and stream handlers, including closed generic message types and accessible nested handlers in non-generic containers. Duplicate request or stream handlers produce a compile-time diagnostic. Open generic handler definitions (including handlers nested in generic containers) and handlers without a public parameterless constructor are reported and omitted. Generated code calls the typed builder registration APIs directly; Roslyn is only a build-time dependency. See the [GeneratedDispatch example](examples/GeneratedDispatch/).
-
-## Compile-time diagnostics
-
-Reference `Sunmeat.Flux.Analyzers` as an analyzer to enable `FLUX001`–`FLUX010`. The rules cover provable duplicate/missing registrations in explicit closed registries, unsupported handler shapes, conflicting message contracts, cancellation forwarding, repeated generated registration calls, ignored dispatch awaitables, locally provable singleton/scoped dependency conflicts, and direct same-message recursion. Safe code fixes forward `cancellationToken` and add `await` in async methods.
-
-The analyzer is deliberately conservative: missing-handler checks apply only to an explicit `Flux.Create()...Build()` chain and a concrete dispatch in the same method; they are skipped when generated registrations are present. Event publication without subscribers is valid. DI lifetime checks require both a singleton registration and the scoped service registration to be visible in the current compilation. External `IFlux` or DI registrations are not assumed complete. Roslyn and code-fix dependencies are build/IDE-time assets only.
+The runtime assemblies target .NET **8, 9, 10, and 11**. Use the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) to build the repository. [Compatibility](https://github.com/sunmeat/flux/blob/main/docs/compatibility.md) · [Packaging and local installation](https://github.com/sunmeat/flux/blob/main/docs/publishing.md)
 
 ## Quick start
 
@@ -73,56 +31,113 @@ The analyzer is deliberately conservative: missing-handler checks apply only to 
 using Sunmeat.Flux;
 
 var flux = Flux.Create()
-    .HandleSync<GetGreeting, string>(query => $"Hello, {query.Name}!")
-    .HandleSync<ChangeName>(command => Console.WriteLine(command.Name))
+    .HandleSync<CreateOrder>(command => Console.WriteLine($"Created order {command.Id}"))
+    .HandleSync<GetTotal, decimal>(query => query.Id == 42 ? 19.95m : 0m)
+    .SubscribeSync<OrderCreated>(message => Console.WriteLine($"Published order {message.Id}"))
     .Build();
 
-var greeting = await flux.QueryAsync<string>(new GetGreeting("Flux"));
-await flux.SendAsync(new ChangeName("Flux"));
+await flux.SendAsync(new CreateOrder(42));
+Console.WriteLine(await flux.QueryAsync(new GetTotal(42)));
+(await flux.PublishAsync(new OrderCreated(42))).ThrowIfFailed();
 
-public sealed record GetGreeting(string Name) : IQuery<string>;
-public sealed record ChangeName(string Name) : ICommand;
+public sealed record CreateOrder(int Id) : ICommand;
+public sealed record GetTotal(int Id) : IQuery<decimal>;
+public sealed record OrderCreated(int Id) : IEvent;
 ```
 
-Handlers can be synchronous or return `ValueTask<TResult>`/`ValueTask`. Register an existing handler instance with `Register<TRequest, TResult>(handler)`, a handler type with `Register<TRequest, TResult, THandler>()`, or a factory with `Register<TRequest, TResult>(() => handler)`. Handler types and factories create a handler per dispatch; instances are reused. The core package has no DI dependency.
+[Runnable example](https://github.com/sunmeat/flux/tree/main/examples/QuickStart)
 
-## Streaming requests
+## Handlers, pipelines, and streaming
 
-Implement `IStreamRequest<TItem>` and register an `IStreamRequestHandler<TRequest, TItem>` with `RegisterStream` or a delegate with `HandleStream`. `ISender.StreamAsync` returns a lazy `IAsyncEnumerable<TItem>`; no handler is invoked and no items are buffered until enumeration begins. Every enumeration is a new dispatch and invokes the handler again. Cancellation supplied to `StreamAsync` and to enumeration (`GetAsyncEnumerator`/`WithCancellation`) is propagated to the handler. Dispose the enumerator (including by breaking from `await foreach`) to release resources promptly.
+Register a delegate, a handler instance, a type, or a factory. Each request has one handler. Global pipeline behaviors wrap the typed behaviors in registration order. Behaviors can validate, short-circuit, or pass a cancellation token to the next stage. Nested calls inherit correlation and cancellation. Timeouts are cooperative. Retries require an explicit predicate and can rerun side effects.
 
-Streaming middleware implements `IFluxStreamBehavior<TRequest, TItem>` and is registered with `UseStream`; global behaviors run before per-message behaviors, in registration order. A behavior can transform items, perform work before/after enumeration, or return an alternate stream without calling `next`. The DI package keeps the per-enumeration scope alive until enumeration completes, is canceled, fails, or the enumerator is disposed.
+A stream begins when enumerated. Each enumeration creates a new dispatch. Disposing the enumerator, including with `break`, releases the stream's resources. [Dispatch, pipeline, and ownership](https://github.com/sunmeat/flux/blob/main/docs/architecture.md)
 
-## Microsoft.Extensions.DependencyInjection
+## Event publication
 
-Install `Sunmeat.Flux.DependencyInjection` to opt in to Microsoft DI; the core package remains usable without it.
+Events use exact-type routing. The default is sequential fail-fast. Continue-on-error and bounded parallel delivery are opt-in. The publication report preserves the outcome of each subscriber, including failures and skipped handlers. Call `ThrowIfFailed()` when a failure must propagate. Dynamic subscriptions return a disposable token and each publication takes a snapshot. Restarting the process loses in-process subscriptions and pending work. [Event publication](https://github.com/sunmeat/flux/blob/main/docs/architecture.md)
 
-```csharp
-using Microsoft.Extensions.DependencyInjection;
-using Sunmeat.Flux.DependencyInjection;
+## .NET integration and tools
 
-services.AddFlux(options => options
-    .RegisterHandler<GetGreeting, string, GetGreetingHandler>(ServiceLifetime.Scoped)
-    .RegisterBehavior<GetGreeting, string, TimingBehavior>(ServiceLifetime.Transient)
-    .Scan(typeof(AnotherHandler).Assembly));
+| Package | Provides |
+| --- | --- |
+| `Sunmeat.Flux` | Typed dispatch, pipelines, streaming, and local events |
+| `Sunmeat.Flux.DependencyInjection` | Microsoft DI registrations and invocation scopes |
+| `Sunmeat.Flux.Generators` | Incremental, typed handler registration via `AddGeneratedHandlers()` |
+| `Sunmeat.Flux.Analyzers` | Roslyn diagnostics FLUX001–FLUX010 and two code fixes |
+| `Sunmeat.Flux.Diagnostics` | Mermaid, JSON, and Markdown registry export |
+| `Sunmeat.Flux.Testing` | Bounded dispatch recording, stubs, and assertions without a mocking framework |
 
-var sender = serviceProvider.GetRequiredService<ISender>();
-var greeting = await sender.QueryAsync<string>(new GetGreeting("Flux"));
-```
+The DI adapter owns one scope per scalar dispatch, stream enumeration, or subscriber invocation. The generator registers supported source-declared handlers through the typed builder and uses the core dispatcher. The analyzer covers relationships it can prove locally. [Orders API](https://github.com/sunmeat/flux/tree/main/examples/OrdersApi) · [Generated dispatch](https://github.com/sunmeat/flux/tree/main/examples/GeneratedDispatch) · [Testing](https://github.com/sunmeat/flux/blob/main/docs/testing.md)
 
-`AddFlux` registers a singleton dispatcher that retains only `IServiceScopeFactory`, never the root provider. Each request dispatch creates an async DI scope shared by its behaviors and handler; each event-subscriber invocation gets its own scope. Streaming requests keep their async scope alive until enumeration ends or the enumerator is disposed. Scoped services are therefore scoped to one request dispatch, stream enumeration, or event handler, including concurrent and nested dispatches. Transient and singleton lifetimes follow Microsoft DI ownership and disposal rules. `RegisterHandler`, `RegisterStreamHandler`, `RegisterCommandHandler`, `RegisterEventHandler`, `RegisterBehavior`, and `RegisterStreamBehavior` support provider-aware factories; scoped/transient factories receive the invocation scope provider, while singleton factories follow the container's root-lifetime rules. Behaviors execute in registration order. Assembly scanning is opt-in and scanned types default to scoped lifetime. Event publication remains sequential fail-fast by default; bounded parallel publication creates an independent scope per subscriber invocation.
+## Architecture Map and observability
 
-## Application pipeline
+`flux.Describe()` exports actual registrations and shows inferred global behavior edges. It reads the registry without running handlers. The core exposes opt-in `ActivitySource` and `Meter` instruments named `Sunmeat.Flux`. Telemetry stays local until the application attaches its own exporter. [Runnable Architecture Map](https://github.com/sunmeat/flux/tree/main/examples/ArchitectureMap) · [Architecture](https://github.com/sunmeat/flux/blob/main/docs/architecture.md)
 
-Implement `IFluxBehavior<TMessage, TResult>` and register it with `Use<TMessage, TResult, TBehavior>()` for one message/result pair, or `Use<TBehavior>()` for a global typed behavior instance. Use `UseOpenGeneric(typeof(Behavior<,>))` for an open generic behavior. Registration order is deterministic: global behaviors run first, then per-message behaviors; the first registered behavior is outermost. Behaviors can run before/after `next` or short-circuit by returning a result. Behaviors shared through global instance registration should be thread-safe.
+## Performance and limits
 
-`UseValidator<TMessage, TResult>()` adds an optional validation extension point. Configure `WithMaxDispatchDepth` and `WithTimeout` for nested dispatch protection and cooperative cancellation. Nested dispatches automatically inherit immutable `FluxContext` correlation/causation and parent cancellation; pass `context.CreateChild()` to explicitly create a child context.
+BenchmarkDotNet covers scalar dispatch against direct invocation, MediatR, and source-generated Mediator. Event fan-out is measured separately. Use the documented workload and environment for comparisons. Durable delivery, brokers, and the transactional outbox are roadmap work. [Benchmarks](https://github.com/sunmeat/flux/blob/main/benchmarks/README.md) · [Compatibility](https://github.com/sunmeat/flux/blob/main/docs/compatibility.md) · [Roadmap](https://github.com/sunmeat/flux/blob/main/ROADMAP.md)
 
-Retry is disabled by default. `WithRetry` requires an explicit retry predicate and a bounded maximum attempt count; each retry reruns the entire behavior pipeline, and cancellation is never retried. Enabling retries can execute commands more than once, so apply it only when the operation is safe to repeat. Pipelines are composed once during `Build()` and cached for dispatch.
+## Architecture and contributions
 
-`IFlux` is also an `IEventBus`. Subscribe with `Subscribe` or `SubscribeSync`; the returned `IDisposable` removes that subscription. Event routing uses the exact generic event type. By default, `PublishAsync` invokes handlers sequentially and stops after the first failure. Configure `SequentialContinueOnError` or `BoundedParallel` through `EventPublicationOptions`. The publication report preserves every handler status and exception; `ThrowIfFailed()` throws the collected failures as an `AggregateException`.
+**Minimum code. Maximum clarity.** The core uses an immutable registry and works independently of external libraries and services. [Architecture](https://github.com/sunmeat/flux/blob/main/docs/architecture.md) · [Contributing](https://github.com/sunmeat/flux/blob/main/CONTRIBUTING.md) · [MIT license](https://github.com/sunmeat/flux/blob/main/LICENSE)
 
-No subscribers is a successful publication. Cancellation is represented in the report, and active bounded-parallel handlers are awaited before publication completes. In-process publication provides neither durable delivery nor exactly-once guarantees.
+---
 
-## License
+## Sunmeat ecosystem
 
-Sunmeat.Flux is available under the [MIT License](LICENSE).
+Independent .NET libraries with a shared philosophy: simple APIs, modularity and open source.
+
+| Library | Purpose | NuGet / Status |
+| --- | --- | --- |
+| [Sunmeat.Prism](https://github.com/sunmeat/prism) | Serialization and format conversion | [NuGet](https://www.nuget.org/packages/Sunmeat.Prism) |
+| [Sunmeat.Pulse](https://github.com/sunmeat/pulse) | Structured logging | [NuGet](https://www.nuget.org/packages/Sunmeat.Pulse) |
+| [Sunmeat.Nexus](https://github.com/sunmeat/nexus) | HTTP requests and API communication | [NuGet](https://www.nuget.org/packages/Sunmeat.Nexus) |
+| [Sunmeat.Lens](https://github.com/sunmeat/lens) | Code analysis and architecture visualization | [NuGet](https://www.nuget.org/packages/Sunmeat.Lens) · [Roslyn](https://www.nuget.org/packages/Sunmeat.Lens.Roslyn) · [Raster](https://www.nuget.org/packages/Sunmeat.Lens.Raster) |
+| [Sunmeat.Guard](https://github.com/sunmeat/guard) | Validation and argument checks | [NuGet](https://www.nuget.org/packages/Sunmeat.Guard) |
+| [Sunmeat.Diff](https://github.com/sunmeat/diff) | Data comparison and patches | [NuGet](https://www.nuget.org/packages/Sunmeat.Diff) |
+| [Sunmeat.Morph](https://github.com/sunmeat/morph) | Object mapping and transformation | [NuGet](https://www.nuget.org/packages/Sunmeat.Morph) |
+| [Sunmeat.Forge](https://github.com/sunmeat/forge) | Synthetic data and test fixtures | [NuGet](https://www.nuget.org/packages/Sunmeat.Forge) |
+| [Sunmeat.Signal](https://github.com/sunmeat/signal) | Multichannel notifications | [NuGet](https://www.nuget.org/packages/Sunmeat.Signal) · [Extensions.DependencyInjection](https://www.nuget.org/packages/Sunmeat.Signal.Extensions.DependencyInjection) |
+| [Sunmeat.Vault](https://github.com/sunmeat/vault) | Cryptography and secret storage | [NuGet](https://www.nuget.org/packages/Sunmeat.Vault) |
+| [Sunmeat.Portal](https://github.com/sunmeat/portal) | File systems, storage and backups | [NuGet](https://www.nuget.org/packages/Sunmeat.Portal/) |
+| [Sunmeat.Scribe](https://github.com/sunmeat/scribe) | Document generation and processing | In development |
+| [Sunmeat.Flux](https://github.com/sunmeat/flux) **(this project)** | In-process Mediator, CQRS and Event Bus | In development |
+| [Sunmeat.Synapse](https://github.com/sunmeat/synapse) | Unified AI API and model routing | In development |
+
+[All published packages](https://www.nuget.org/profiles/sunmeat) · [Ecosystem website](https://sunmeat.dev/)
+
+---
+
+## ❤️ Support the project
+
+Sunmeat.Flux is free, open-source software created and maintained by an independent developer.
+
+If Flux saves you time, simplifies application messaging, or becomes a valuable part of your projects, consider supporting its continued development.
+
+Your support helps fund the following work.
+
+- Faster dispatch, source generators, and compile-time diagnostics.
+- New messaging and .NET integrations.
+- Performance, security, and automated testing.
+- Architecture maps, documentation, examples, and educational materials.
+- Long-term maintenance, platform compatibility, and testing infrastructure.
+- Development tools and AI-assisted development subscriptions, including ChatGPT.
+- New open-source .NET libraries and developer tools.
+
+Every contribution, regardless of its size, makes a difference.
+
+[![Support development](https://img.shields.io/badge/Support_development-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://sunmeat.dev/support)
+[![Patreon](https://img.shields.io/badge/Patreon-000000?style=for-the-badge&logo=patreon&logoColor=white)](https://www.patreon.com/sunmeat)
+[![Monobank](https://img.shields.io/badge/Monobank-181717?style=for-the-badge&logoColor=white)](https://send.monobank.ua/2YRyvEGWAn)
+[![Star on GitHub](https://img.shields.io/badge/Star_on_GitHub-181717?style=for-the-badge&logo=github&logoColor=white)](https://github.com/sunmeat/flux)
+[![Developer website](https://img.shields.io/badge/sunmeat.dev-512BD4?style=for-the-badge&logo=dotnet&logoColor=white)](https://sunmeat.dev/)
+
+Financial support is optional. Flux remains free and open source. You can also support the project by starring the repository, reporting issues, contributing code, or sharing Flux with other developers.
+
+
+---
+
+**Built with curiosity. Shared with the community.**
+
+Copyright © 2026 Oleksandr Zahoruiko · [sunmeat.dev](https://sunmeat.dev/)

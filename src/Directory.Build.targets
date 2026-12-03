@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup Condition="'$(IsPackable)' != 'false'">
+    <PackageIcon>flux.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsPackable)' != 'false'">
+    <None Include="$(MSBuildThisFileDirectory)../README.uk.md" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../docs/flux.png" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

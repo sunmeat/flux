@@ -1,5 +1,11 @@
 # Roadmap
 
-Sunmeat.Flux is a planned library for in-process mediator, CQRS and event bus. The [README](README.md) describes the intended capabilities, including typed dispatch, pipeline behavior, cancellation and optional dependency injection.
+Flux targets local application messaging. The release scope is typed dispatch, bounded event publication, pipelines, Microsoft DI, streaming, source-generated registration, analyzers, structural diagnostics and test helpers.
 
-Proposed milestones: define public contracts and scope; implement and test the core; verify compatibility, security and performance; prepare documentation and packaging for the first stable release. No release date or implemented capability is implied.
+## Extensions under consideration
+
+Background execution, batch dispatch and transport adapters can be evaluated independently of the core.
+
+## Durable delivery
+
+Broker adapters and a transactional outbox/inbox require explicit persistence, acknowledgment, idempotency, ordering and retry semantics. Application-owned side effects remain outside local publication's transaction boundary. No broker adapter, scheduler or outbox is shipped.

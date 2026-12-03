@@ -1,17 +1,18 @@
-# Examples
+# Examples · Приклади
 
-## Architecture Map
+| Project | What it shows · Що демонструє |
+| --- | --- |
+| [QuickStart](QuickStart/) | A command, query and event · Команда, запит і подія |
+| [OrdersApi](OrdersApi/) | ASP.NET Core endpoints, scoped handlers and request cancellation · HTTP, області DI й скасування |
+| [GeneratedDispatch](GeneratedDispatch/) | Typed generated registrations and native smoke checks · Генератор і Native AOT |
+| [ArchitectureMap](ArchitectureMap/) | Structural topology export · Експорт карти архітектури |
+| [Recorder tests](../tests/Sunmeat.Flux.Tests/RecorderTests.cs) | Stubs, recording and assertions · Заглушки, запис і перевірки |
 
-The [ArchitectureMap](./ArchitectureMap/) console project registers a query, a pipeline behavior, and an event subscriber, then prints the actual registry as Mermaid, JSON, and Markdown without executing the query or event handlers.
-
-```sh
-dotnet run --project examples/ArchitectureMap/ArchitectureMap.csproj
+```shell
+dotnet run --project examples/QuickStart
+dotnet run --project examples/GeneratedDispatch
+dotnet run --project examples/ArchitectureMap
+dotnet run --project examples/OrdersApi --urls http://localhost:5081
 ```
 
-## Generated Dispatch
-
-The [GeneratedDispatch](./GeneratedDispatch/) console project references the generator and diagnostics package as analyzers and invokes the generated `AddGeneratedHandlers()` extension to register its command and query handlers.
-
-```sh
-dotnet run --project examples/GeneratedDispatch/GeneratedDispatch.csproj
-```
+The API stores synthetic orders in memory. POST `/orders/42` with JSON `{"total":19.95}`, then GET the same path. The sample publishes after saving the change. An exception in a subscriber does not roll back the saved order. / API зберігає синтетичні замовлення в пам’яті. POST створює замовлення, а GET його повертає. Подія публікується після збереження. Помилка підписника не скасовує збережену зміну.

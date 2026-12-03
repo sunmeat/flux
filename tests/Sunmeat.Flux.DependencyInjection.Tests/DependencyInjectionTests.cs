@@ -861,6 +861,7 @@ public sealed class DependencyInjectionTests
     {
         private static int _currentConcurrency;
         private static int _maximumConcurrency;
+        private static TaskCompletionSource _bothEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public static ConcurrentQueue<string> Order { get; } = new();
 
@@ -878,6 +879,7 @@ public sealed class DependencyInjectionTests
             ResourceIds.Clear();
             FirstCompleted = false;
             SecondSawFirstCompleted = false;
+            _bothEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Volatile.Write(ref _currentConcurrency, 0);
             Volatile.Write(ref _maximumConcurrency, 0);
             ScopedResource.SyncDisposalCount = 0;
@@ -888,8 +890,19 @@ public sealed class DependencyInjectionTests
             ResourceIds.Enqueue(resourceId);
             var current = Interlocked.Increment(ref _currentConcurrency);
             UpdateMaximum(current);
-            await Task.Delay(25, cancellationToken);
-            Interlocked.Decrement(ref _currentConcurrency);
+            try
+            {
+                if (current == 2)
+                {
+                    _bothEntered.TrySetResult();
+                }
+
+                await _bothEntered.Task.WaitAsync(TimeSpan.FromSeconds(10), cancellationToken);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _currentConcurrency);
+            }
         }
 
         private static void UpdateMaximum(int current)

@@ -233,7 +233,7 @@ public sealed class FluxBuilder
         where TRequest : IRequest<TResult>
     {
         ArgumentNullException.ThrowIfNull(handler);
-        AddRequest(new RequestInvoker<TRequest, TResult>(handler), GetHandlerKind<TRequest>());
+        AddRequest(new RequestInvoker<TRequest, TResult>(handler), RequestInvoker<TRequest, TResult>.MessageKind);
         return this;
     }
 
@@ -245,7 +245,7 @@ public sealed class FluxBuilder
         ArgumentNullException.ThrowIfNull(handler);
         AddRequest(
             new RequestInvoker<TRequest, TResult>(handler, metadata: metadata),
-            GetHandlerKind<TRequest>());
+            RequestInvoker<TRequest, TResult>.MessageKind);
         return this;
     }
 
@@ -334,7 +334,7 @@ public sealed class FluxBuilder
     {
         ArgumentNullException.ThrowIfNull(handler);
         AddRequest(new RequestInvoker<TRequest, TResult>(
-            (request, _) => new ValueTask<TResult>(handler(request))), GetHandlerKind<TRequest>());
+            (request, _) => new ValueTask<TResult>(handler(request))), RequestInvoker<TRequest, TResult>.MessageKind);
         return this;
     }
 
@@ -419,7 +419,7 @@ public sealed class FluxBuilder
                 "HandlerType",
                 typeof(THandler).FullName,
                 "PerDispatch")),
-            GetHandlerKind<TRequest>());
+            RequestInvoker<TRequest, TResult>.MessageKind);
         return this;
     }
 
@@ -435,7 +435,7 @@ public sealed class FluxBuilder
             metadata: new FluxRegistrationMetadata(
                 "Instance",
                 handler.GetType().FullName,
-                "CallerOwned")), GetHandlerKind<TRequest>());
+                "CallerOwned")), RequestInvoker<TRequest, TResult>.MessageKind);
         return this;
     }
 
@@ -456,7 +456,7 @@ public sealed class FluxBuilder
             }
 
             return handler.Handle(request, cancellationToken);
-        }, metadata: new FluxRegistrationMetadata("Factory", null, "PerDispatch")), GetHandlerKind<TRequest>());
+        }, metadata: new FluxRegistrationMetadata("Factory", null, "PerDispatch")), RequestInvoker<TRequest, TResult>.MessageKind);
         return this;
     }
 
@@ -770,26 +770,6 @@ public sealed class FluxBuilder
         return behaviors;
     }
 
-    private static HandlerKind GetHandlerKind<TRequest>()
-    {
-        if (typeof(ICommand).IsAssignableFrom(typeof(TRequest)))
-        {
-            return HandlerKind.Command;
-        }
-
-        if (typeof(ICommand<>).IsAssignableFromGeneric(typeof(TRequest)))
-        {
-            return HandlerKind.Command;
-        }
-
-        if (typeof(IQuery<>).IsAssignableFromGeneric(typeof(TRequest)))
-        {
-            return HandlerKind.Query;
-        }
-
-        return HandlerKind.Request;
-    }
-
     private static InvalidHandlerRegistrationException NullFactoryResult(
         Type messageType,
         Type? responseType,
@@ -811,27 +791,5 @@ public sealed class FluxBuilder
     {
         await operation.ConfigureAwait(false);
         return Unit.Value;
-    }
-}
-
-internal static class TypeExtensions
-{
-    internal static bool IsAssignableFromGeneric(this Type genericTypeDefinition, Type type)
-    {
-        if (type.IsGenericType && type.GetGenericTypeDefinition() == genericTypeDefinition)
-        {
-            return true;
-        }
-
-        foreach (var implementedInterface in type.GetInterfaces())
-        {
-            if (implementedInterface.IsGenericType
-                && implementedInterface.GetGenericTypeDefinition() == genericTypeDefinition)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

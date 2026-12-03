@@ -12,5 +12,6 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <ProjectReference Include="../../src/Sunmeat.Flux/Sunmeat.Flux.csproj" />
+    <ProjectReference Include="../../src/Sunmeat.Flux.Testing/Sunmeat.Flux.Testing.csproj" />
   </ItemGroup>
 </Project>
