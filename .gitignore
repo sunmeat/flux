@@ -1,0 +1,19 @@
+# Build output
+**/bin/
+**/obj/
+artifacts/
+
+# IDE and user files
+.vs/
+.idea/
+*.user
+*.suo
+
+# Test output
+TestResults/
+coverage/
+coverage.*
+
+# Local tooling
+.dotnet/
+.nuget/
