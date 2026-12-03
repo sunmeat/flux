@@ -21,6 +21,42 @@ public interface IRequestHandler<in TRequest, TResponse>
 }
 
 /// <summary>
+/// Handles a command that does not return a result.
+/// </summary>
+/// <typeparam name="TCommand">The command type.</typeparam>
+public interface ICommandHandler<in TCommand>
+    where TCommand : ICommand
+{
+    /// <summary>
+    /// Handles the command.
+    /// </summary>
+    /// <param name="command">The command to handle.</param>
+    /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A value task that represents command handling.</returns>
+    ValueTask Handle(TCommand command, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// Handles a command that returns a result.
+/// </summary>
+/// <typeparam name="TCommand">The command type.</typeparam>
+/// <typeparam name="TResult">The result type.</typeparam>
+public interface ICommandHandler<in TCommand, TResult> : IRequestHandler<TCommand, TResult>
+    where TCommand : ICommand<TResult>
+{
+}
+
+/// <summary>
+/// Handles a query.
+/// </summary>
+/// <typeparam name="TQuery">The query type.</typeparam>
+/// <typeparam name="TResult">The result type.</typeparam>
+public interface IQueryHandler<in TQuery, TResult> : IRequestHandler<TQuery, TResult>
+    where TQuery : IQuery<TResult>
+{
+}
+
+/// <summary>
 /// Handles a notification.
 /// </summary>
 /// <typeparam name="TNotification">The notification type.</typeparam>

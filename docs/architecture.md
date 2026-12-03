@@ -2,7 +2,7 @@
 
 ## Scope of this foundation
 
-The first increment establishes the package boundary and public contracts only. It does not provide an operational dispatcher, handler discovery, DI integration, an in-memory event broker, durable delivery, or transports. No package should be described as production-ready until its behavior and supported targets have been implemented and tested.
+The core package includes a local typed dispatcher and event publisher. It does not include handler discovery, DI integration, durable delivery, or remote transports. Runtime behavior and target frameworks should be described only to the extent they have been implemented and tested.
 
 ## Architectural boundaries
 
@@ -17,9 +17,9 @@ Event-bus adapters ───> event contracts / runtime abstractions
 ```
 
 - **Core contracts:** messages, handlers, mediator-facing interfaces, and pipeline contracts. The core library must not depend on a DI container, transport, logging provider, or telemetry SDK.
-- **Dispatch runtime:** a separate implementation boundary, kept replaceable and testable without `IServiceProvider`. Runtime reflection must not be the default hot-path strategy; generated or explicitly registered dispatch tables can be evaluated against typed dispatch.
+- **Dispatch runtime:** the `FluxBuilder` collects explicitly registered typed handlers and `Build` creates an immutable `FrozenDictionary` snapshot. The runtime resolves the concrete message type and dispatches through typed invoker interfaces. `IServiceProvider`, `dynamic`, `DynamicInvoke`, and `MethodInfo.Invoke` are not used.
 - **Integration packages:** optional adapters own external framework dependencies. They must not make those dependencies flow transitively into the core package.
-- **Event bus:** events are a distinct publish-only contract, not a request/reply operation. An in-process implementation and any durable or remote transport are separate capabilities; publishing locally must never imply persistence or delivery guarantees.
+- **Event bus:** events are a distinct publish-only contract, not a request/reply operation. The local publisher runs matching handlers in registration order and propagates handler exceptions. Durable delivery or a remote transport is a separate capability; local publishing does not imply persistence or delivery guarantees.
 
 ## Message model and flow
 
@@ -27,13 +27,16 @@ Event-bus adapters ───> event contracts / runtime abstractions
 - `IQuery<TResponse>` represents a read request.
 - `IRequest<TResponse>` is the common single-handler request abstraction.
 - `INotification` is a local fan-out message. `IEvent` is an event-specific notification contract; `IEventBus` publishes events separately from mediator requests.
-- `IRequestHandler<TRequest, TResponse>`, notification/event handlers, and pipeline behaviors are contracts only at this stage.
-- `ISender`, `IPublisher`, and `IMediator` express local mediator operations. No `IServiceCollection` or `IServiceProvider` is required by these contracts.
+- `IRequestHandler<TRequest, TResponse>`, command/query handlers, and event handlers are statically typed contracts.
+- `IFlux`, `ISender`, and `IPublisher` expose local mediator operations. No `IServiceCollection` or `IServiceProvider` is required.
+- `Handle` / `HandleSync` register delegates. `Register` supports typed handler classes, existing instances, and per-dispatch factories. Handler types require a public parameterless constructor; factories are the extension point for externally constructed handlers.
+- A built `IFlux` is an immutable registry snapshot. Registrations added to the builder later do not affect earlier instances.
+- `IPipelineBehavior` is currently a contract only; pipeline execution and behavior registration are future work.
 
-The intended request path is:
+The implemented request path is:
 
 ```text
-caller -> sender -> ordered pipeline behaviors -> one request handler -> response
+caller -> sender -> one registered request handler -> response
 ```
 
 The intended event path is:
@@ -42,15 +45,15 @@ The intended event path is:
 producer -> event bus -> zero or more event handlers / optional transport adapter
 ```
 
-Handler selection, notification execution order, parallelism, exception aggregation, and cancellation behavior must be explicit in the runtime design and tests. The contracts alone do not promise any of those policies.
+Requests require exactly one handler; duplicate registrations fail during builder configuration and missing handlers fail on dispatch with structured exceptions. Events support zero or more handlers, run sequentially in registration order, and propagate the first handler exception. Cancellation is checked before invoking handlers and passed through. There is no exception aggregation or silent failure policy.
 
 ## Performance and reliability constraints
 
-- `ValueTask` is used at the async boundary so implementations can avoid allocating a `Task` for synchronous completion. Implementations must still obey the `ValueTask` single-consumption rules.
-- Typed APIs are preferred over object-based dispatch. Avoid reflection and allocations on the steady-state request path unless benchmarks justify them.
-- Cancellation tokens flow from entry points through pipeline behaviors to handlers and transports.
+- `ValueTask` is used at the async boundary; synchronous delegates and already-completed async handlers retain a synchronous completion path.
+- Dispatch uses a frozen type-keyed lookup and typed invoker calls. It does not use `dynamic`, `DynamicInvoke`, or `MethodInfo.Invoke`.
+- Cancellation tokens flow from entry points to handlers; future pipeline behaviors and transports must preserve them.
 - Errors must remain observable; do not silently drop handler failures or substitute successful default values.
-- Benchmark claims require reproducible benchmarks against comparable workloads. No throughput or allocation claim is made by this foundation.
+- Benchmark claims require reproducible benchmarks against comparable workloads. No throughput or allocation claim is made yet.
 
 ## Build and framework verification
 
@@ -86,8 +89,6 @@ The foundation follows the repository organization and shared build-property pat
 
 ## Next architectural increments
 
-1. Implement an explicit handler registry and request dispatch.
-2. Add the ordered pipeline execution and defined failure/cancellation semantics.
-3. Implement local event/notification fan-out and document delivery guarantees.
-4. Add optional DI integration and source-generated registration without changing the dependency-free core.
-5. Add examples, benchmark baselines, and verified CI coverage for all target frameworks.
+1. Add ordered pipeline execution and typed behavior registration.
+2. Add optional DI/source-generated registration without changing the dependency-free core.
+3. Add examples, benchmark baselines, and verified CI coverage for all target frameworks.

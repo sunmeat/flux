@@ -1,0 +1,406 @@
+using System.Collections.Frozen;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace Sunmeat.Flux;
+
+/// <summary>
+/// Creates and configures a Flux instance.
+/// </summary>
+public static class Flux
+{
+    /// <summary>
+    /// Creates a new handler registry builder.
+    /// </summary>
+    /// <returns>A new builder.</returns>
+    public static FluxBuilder Create() => new();
+}
+
+/// <summary>
+/// Configures request and event handlers before building an immutable Flux instance.
+/// </summary>
+public sealed class FluxBuilder
+{
+    private readonly Dictionary<Type, IRequestInvoker> _requestHandlers = new();
+    private readonly Dictionary<Type, List<IEventInvoker>> _eventHandlers = new();
+
+    /// <summary>
+    /// Registers an asynchronous handler for a command that does not return a result.
+    /// </summary>
+    public FluxBuilder Handle<TCommand>(
+        Func<TCommand, CancellationToken, ValueTask> handler)
+        where TCommand : ICommand
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(new RequestInvoker<TCommand, Unit>(
+            (command, cancellationToken) => ToUnit(handler(command, cancellationToken))),
+            HandlerKind.Command);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an asynchronous handler for a request.
+    /// </summary>
+    public FluxBuilder Handle<TRequest, TResult>(
+        Func<TRequest, CancellationToken, ValueTask<TResult>> handler)
+        where TRequest : IRequest<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(new RequestInvoker<TRequest, TResult>(handler), GetHandlerKind<TRequest>());
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a synchronous handler for a command that does not return a result.
+    /// </summary>
+    public FluxBuilder HandleSync<TCommand>(Action<TCommand> handler)
+        where TCommand : ICommand
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(new RequestInvoker<TCommand, Unit>(
+            (command, _) =>
+            {
+                handler(command);
+                return new ValueTask<Unit>(Unit.Value);
+            }), HandlerKind.Command);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a synchronous handler for a request.
+    /// </summary>
+    public FluxBuilder HandleSync<TRequest, TResult>(Func<TRequest, TResult> handler)
+        where TRequest : IRequest<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(new RequestInvoker<TRequest, TResult>(
+            (request, _) => new ValueTask<TResult>(handler(request))), GetHandlerKind<TRequest>());
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an asynchronous handler for a published event.
+    /// Multiple handlers may be registered for the same event type.
+    /// </summary>
+    public FluxBuilder HandleEvent<TEvent>(
+        Func<TEvent, CancellationToken, ValueTask> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddEvent(new EventInvoker<TEvent>(handler));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a synchronous handler for a published event.
+    /// Multiple handlers may be registered for the same event type.
+    /// </summary>
+    public FluxBuilder HandleEventSync<TEvent>(Action<TEvent> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddEvent(new EventInvoker<TEvent>((@event, _) =>
+        {
+            handler(@event);
+            return ValueTask.CompletedTask;
+        }));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a request handler type. A new handler is constructed for each request.
+    /// </summary>
+    public FluxBuilder Register<TRequest, TResult, THandler>()
+        where TRequest : IRequest<TResult>
+        where THandler : IRequestHandler<TRequest, TResult>, new()
+    {
+        AddRequest(new RequestInvoker<TRequest, TResult>(
+            (request, cancellationToken) => new THandler().Handle(request, cancellationToken)),
+            GetHandlerKind<TRequest>());
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an existing request handler instance.
+    /// </summary>
+    public FluxBuilder Register<TRequest, TResult>(IRequestHandler<TRequest, TResult> handler)
+        where TRequest : IRequest<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(new RequestInvoker<TRequest, TResult>(handler.Handle), GetHandlerKind<TRequest>());
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a request-handler factory. The factory is called for every request.
+    /// </summary>
+    public FluxBuilder Register<TRequest, TResult>(
+        Func<IRequestHandler<TRequest, TResult>> factory)
+        where TRequest : IRequest<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        AddRequest(new RequestInvoker<TRequest, TResult>((request, cancellationToken) =>
+        {
+            var handler = factory();
+            if (handler is null)
+            {
+                throw NullFactoryResult(typeof(TRequest), typeof(TResult), typeof(IRequestHandler<TRequest, TResult>));
+            }
+
+            return handler.Handle(request, cancellationToken);
+        }), GetHandlerKind<TRequest>());
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a command-handler type. A new handler is constructed for each command.
+    /// </summary>
+    public FluxBuilder Register<TCommand, THandler>()
+        where TCommand : ICommand
+        where THandler : ICommandHandler<TCommand>, new()
+    {
+        AddRequest(new RequestInvoker<TCommand, Unit>(
+            (command, cancellationToken) => ToUnit(new THandler().Handle(command, cancellationToken))),
+            HandlerKind.Command);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an existing command-handler instance.
+    /// </summary>
+    public FluxBuilder Register<TCommand>(ICommandHandler<TCommand> handler)
+        where TCommand : ICommand
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(new RequestInvoker<TCommand, Unit>(
+            (command, cancellationToken) => ToUnit(handler.Handle(command, cancellationToken))),
+            HandlerKind.Command);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a command-handler factory. The factory is called for every command.
+    /// </summary>
+    public FluxBuilder Register<TCommand>(Func<ICommandHandler<TCommand>> factory)
+        where TCommand : ICommand
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        AddRequest(new RequestInvoker<TCommand, Unit>((command, cancellationToken) =>
+        {
+            var handler = factory();
+            if (handler is null)
+            {
+                throw NullFactoryResult(typeof(TCommand), typeof(Unit), typeof(ICommandHandler<TCommand>));
+            }
+
+            return ToUnit(handler.Handle(command, cancellationToken));
+        }), HandlerKind.Command);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an existing command-handler instance that returns a result.
+    /// </summary>
+    public FluxBuilder Register<TCommand, TResult>(ICommandHandler<TCommand, TResult> handler)
+        where TCommand : ICommand<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(new RequestInvoker<TCommand, TResult>(handler.Handle), HandlerKind.Command);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a result-producing command-handler factory. The factory is called for every command.
+    /// </summary>
+    public FluxBuilder Register<TCommand, TResult>(
+        Func<ICommandHandler<TCommand, TResult>> factory)
+        where TCommand : ICommand<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        AddRequest(new RequestInvoker<TCommand, TResult>((command, cancellationToken) =>
+        {
+            var handler = factory();
+            if (handler is null)
+            {
+                throw NullFactoryResult(
+                    typeof(TCommand), typeof(TResult), typeof(ICommandHandler<TCommand, TResult>));
+            }
+
+            return handler.Handle(command, cancellationToken);
+        }), HandlerKind.Command);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an existing query-handler instance.
+    /// </summary>
+    public FluxBuilder Register<TQuery, TResult>(IQueryHandler<TQuery, TResult> handler)
+        where TQuery : IQuery<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddRequest(new RequestInvoker<TQuery, TResult>(handler.Handle), HandlerKind.Query);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a query-handler factory. The factory is called for every query.
+    /// </summary>
+    public FluxBuilder Register<TQuery, TResult>(Func<IQueryHandler<TQuery, TResult>> factory)
+        where TQuery : IQuery<TResult>
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        AddRequest(new RequestInvoker<TQuery, TResult>((query, cancellationToken) =>
+        {
+            var handler = factory();
+            if (handler is null)
+            {
+                throw NullFactoryResult(
+                    typeof(TQuery), typeof(TResult), typeof(IQueryHandler<TQuery, TResult>));
+            }
+
+            return handler.Handle(query, cancellationToken);
+        }), HandlerKind.Query);
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an event-handler type. A new handler is constructed for each event.
+    /// </summary>
+    public FluxBuilder RegisterEvent<TEvent, THandler>()
+        where TEvent : IEvent
+        where THandler : IEventHandler<TEvent>, new()
+    {
+        AddEvent(new EventInvoker<TEvent>(
+            (message, cancellationToken) => new THandler().Handle(message, cancellationToken)));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an existing event-handler instance.
+    /// </summary>
+    public FluxBuilder RegisterEvent<TEvent>(IEventHandler<TEvent> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddEvent(new EventInvoker<TEvent>(handler.Handle));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an event-handler factory. The factory is called for every event.
+    /// </summary>
+    public FluxBuilder RegisterEvent<TEvent>(Func<IEventHandler<TEvent>> factory)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        AddEvent(new EventInvoker<TEvent>((message, cancellationToken) =>
+        {
+            var handler = factory();
+            if (handler is null)
+            {
+                throw NullFactoryResult(
+                    typeof(TEvent), null, typeof(IEventHandler<TEvent>));
+            }
+
+            return handler.Handle(message, cancellationToken);
+        }));
+        return this;
+    }
+
+    /// <summary>
+    /// Builds a Flux instance backed by an immutable snapshot of the current registrations.
+    /// </summary>
+    public IFlux Build()
+    {
+        var requests = _requestHandlers.ToFrozenDictionary();
+        var events = _eventHandlers.ToFrozenDictionary(
+            pair => pair.Key,
+            pair => pair.Value.ToArray());
+        return new FluxRuntime(requests, events);
+    }
+
+    private void AddRequest(IRequestInvoker invoker, HandlerKind kind)
+    {
+        var messageType = invoker.MessageType;
+        if (!_requestHandlers.TryAdd(messageType, invoker))
+        {
+            throw new DuplicateHandlerException(messageType, kind);
+        }
+    }
+
+    private void AddEvent(IEventInvoker invoker)
+    {
+        if (!_eventHandlers.TryGetValue(invoker.MessageType, out var handlers))
+        {
+            handlers = new List<IEventInvoker>();
+            _eventHandlers.Add(invoker.MessageType, handlers);
+        }
+
+        handlers.Add(invoker);
+    }
+
+    private static HandlerKind GetHandlerKind<TRequest>()
+    {
+        if (typeof(ICommand).IsAssignableFrom(typeof(TRequest)))
+        {
+            return HandlerKind.Command;
+        }
+
+        if (typeof(ICommand<>).IsAssignableFromGeneric(typeof(TRequest)))
+        {
+            return HandlerKind.Command;
+        }
+
+        if (typeof(IQuery<>).IsAssignableFromGeneric(typeof(TRequest)))
+        {
+            return HandlerKind.Query;
+        }
+
+        return HandlerKind.Request;
+    }
+
+    private static InvalidHandlerRegistrationException NullFactoryResult(
+        Type messageType,
+        Type? responseType,
+        Type handlerType) =>
+        new(messageType, responseType, null, handlerType, "the handler factory returned null.");
+
+    private static ValueTask<Unit> ToUnit(ValueTask operation)
+    {
+        if (operation.IsCompletedSuccessfully)
+        {
+            operation.GetAwaiter().GetResult();
+            return new ValueTask<Unit>(Unit.Value);
+        }
+
+        return AwaitUnit(operation);
+    }
+
+    private static async ValueTask<Unit> AwaitUnit(ValueTask operation)
+    {
+        await operation.ConfigureAwait(false);
+        return Unit.Value;
+    }
+}
+
+internal static class TypeExtensions
+{
+    internal static bool IsAssignableFromGeneric(this Type genericTypeDefinition, Type type)
+    {
+        if (type.IsGenericType && type.GetGenericTypeDefinition() == genericTypeDefinition)
+        {
+            return true;
+        }
+
+        foreach (var implementedInterface in type.GetInterfaces())
+        {
+            if (implementedInterface.IsGenericType
+                && implementedInterface.GetGenericTypeDefinition() == genericTypeDefinition)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

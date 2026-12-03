@@ -7,7 +7,7 @@ Sunmeat.Flux is an MIT-licensed .NET messaging library by Oleksandr Zahoruiko an
 
 ## Project status
 
-This repository currently contains the project foundation, public message contracts, and the initial architecture. Request dispatch, handler registration, notification execution, event-bus transports, and production benchmarks are not implemented yet.
+The core mediator and CQRS runtime is implemented with typed request handlers, immutable registration snapshots, cancellation, and local event publication. Optional DI integration, remote or durable event transports, and production benchmarks are not implemented yet.
 
 The project declares target frameworks `net8.0`, `net9.0`, `net10.0`, and `net11.0`. SDK releases for all four target versions are available; .NET 8 and .NET 9 reached end of support on November 10, 2026. See [the architecture and framework notes](docs/architecture.md) for validation status and references.
 
@@ -31,6 +31,27 @@ dotnet test Sunmeat.Flux.sln
 ```
 
 Packages are not published to NuGet as part of this project setup.
+
+## Quick start
+
+```csharp
+using Sunmeat.Flux;
+
+var flux = Flux.Create()
+    .HandleSync<GetGreeting, string>(query => $"Hello, {query.Name}!")
+    .HandleSync<ChangeName>(command => Console.WriteLine(command.Name))
+    .Build();
+
+var greeting = await flux.QueryAsync<string>(new GetGreeting("Flux"));
+await flux.SendAsync(new ChangeName("Flux"));
+
+public sealed record GetGreeting(string Name) : IQuery<string>;
+public sealed record ChangeName(string Name) : ICommand;
+```
+
+Handlers can be synchronous or return `ValueTask<TResult>`/`ValueTask`. Register an existing handler instance with `Register<TRequest, TResult>(handler)`, a handler type with `Register<TRequest, TResult, THandler>()`, or a factory with `Register<TRequest, TResult>(() => handler)`. Handler types and factories create a handler per dispatch; instances are reused. The core package has no DI dependency.
+
+`PublishAsync` invokes event handlers in registration order. Events without subscribers complete successfully. Handler exceptions propagate to the publisher; publishing does not imply persistence or remote delivery.
 
 ## License
 

@@ -7,7 +7,7 @@ Sunmeat.Flux — бібліотека обміну повідомленнями 
 
 ## Стан проєкту
 
-Наразі репозиторій містить основу проєкту, публічні контракти повідомлень і початкову архітектуру. Відправлення запитів, реєстрація обробників, виконання сповіщень, транспорти шини подій і production-бенчмарки ще не реалізовані.
+Ядро mediator та CQRS реалізовано з типізованими обробниками запитів, незмінними знімками реєстру, скасуванням і локальною публікацією подій. Необов'язкова інтеграція з DI, віддалені або довговічні транспорти подій і production-бенчмарки ще не реалізовані.
 
 Проєкт оголошує цільові платформи `net8.0`, `net9.0`, `net10.0` і `net11.0`. Стабільні SDK для всіх чотирьох цільових версій доступні; підтримка .NET 8 і .NET 9 завершилася 10 листопада 2026 року. Статус перевірки та джерела наведені в [документі архітектури](docs/uk/architecture.md).
 
@@ -31,6 +31,27 @@ dotnet test Sunmeat.Flux.sln
 ```
 
 Публікація пакетів у NuGet не є частиною початкового налаштування проєкту.
+
+## Короткий приклад
+
+```csharp
+using Sunmeat.Flux;
+
+var flux = Flux.Create()
+    .HandleSync<GetGreeting, string>(query => $"Hello, {query.Name}!")
+    .HandleSync<ChangeName>(command => Console.WriteLine(command.Name))
+    .Build();
+
+var greeting = await flux.QueryAsync<string>(new GetGreeting("Flux"));
+await flux.SendAsync(new ChangeName("Flux"));
+
+public sealed record GetGreeting(string Name) : IQuery<string>;
+public sealed record ChangeName(string Name) : ICommand;
+```
+
+Обробники можуть бути синхронними або повертати `ValueTask<TResult>`/`ValueTask`. Наявний обробник реєструється через `Register<TRequest, TResult>(handler)`, тип — через `Register<TRequest, TResult, THandler>()`, фабрика — через `Register<TRequest, TResult>(() => handler)`. Типи обробників і фабрики створюють обробник для кожного виклику; екземпляри повторно використовуються. Ядро не залежить від DI.
+
+`PublishAsync` викликає обробники події в порядку реєстрації. Якщо підписників немає, операція успішно завершується. Винятки обробників передаються викликачеві; публікація не означає збереження чи віддалену доставку.
 
 ## Ліцензія
 
