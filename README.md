@@ -61,6 +61,12 @@ var flux = Flux.Create()
 
 The incremental generator supports request/command, event, and stream handlers, including closed generic message types and accessible nested handlers in non-generic containers. Duplicate request or stream handlers produce a compile-time diagnostic. Open generic handler definitions (including handlers nested in generic containers) and handlers without a public parameterless constructor are reported and omitted. Generated code calls the typed builder registration APIs directly; Roslyn is only a build-time dependency. See the [GeneratedDispatch example](examples/GeneratedDispatch/).
 
+## Compile-time diagnostics
+
+Reference `Sunmeat.Flux.Analyzers` as an analyzer to enable `FLUX001`–`FLUX010`. The rules cover provable duplicate/missing registrations in explicit closed registries, unsupported handler shapes, conflicting message contracts, cancellation forwarding, repeated generated registration calls, ignored dispatch awaitables, locally provable singleton/scoped dependency conflicts, and direct same-message recursion. Safe code fixes forward `cancellationToken` and add `await` in async methods.
+
+The analyzer is deliberately conservative: missing-handler checks apply only to an explicit `Flux.Create()...Build()` chain and a concrete dispatch in the same method; they are skipped when generated registrations are present. Event publication without subscribers is valid. DI lifetime checks require both a singleton registration and the scoped service registration to be visible in the current compilation. External `IFlux` or DI registrations are not assumed complete. Roslyn and code-fix dependencies are build/IDE-time assets only.
+
 ## Quick start
 
 ```csharp

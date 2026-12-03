@@ -66,6 +66,12 @@
 
 - Приклад, що запускається: `examples/GeneratedDispatch/`.
 
+## Діагностика під час компіляції
+
+`Sunmeat.Flux.Analyzers` містить діагностики `FLUX001`–`FLUX010` і два цільові code fixes. `FLUX001` перевіряє дублікати scalar/stream handlers в одному явному builder chain або expression-bodied конфігурації `AddFlux`. `FLUX002` повідомляє про відсутній scalar/stream handler лише коли registry створюється видимим ланцюжком `Flux.Create()...Build()`, а конкретний dispatch виконується в тому самому method; аналіз не охоплює публікацію подій, DI-контейнери, assembly scanning або ланцюжки з `AddGeneratedHandlers()`. `FLUX003` і `FLUX006` знаходять abstract/ref-like та open/inaccessible/non-constructible direct handlers. `FLUX004` знаходить повідомлення з конфліктними response/item contracts. `FLUX005` повідомляє про пропущений/default cancellation token у вкладених викликах із handlers і behaviors. `FLUX007` знаходить повторні виклики `AddGeneratedHandlers()` в одному builder chain. `FLUX008` знаходить окремі неочікувані `Task`/`ValueTask` dispatch calls; code fix пропонується лише там, де `await` коректний в async method. `FLUX009` потребує singleton DI-реєстрації та відповідної залежності `AddScoped<T>()`, видимої в поточній compilation. `FLUX010` знаходить прямий dispatch того самого точного типу повідомлення з handler/behavior.
+
+Ці перевірки обмежені доведеними фактами, а не припущеннями про всю програму: зовнішні/injected registry, conditional або scanned registrations, непрямі графи залежностей і рекурсія між різними типами повідомлень не виводяться. Відсутність підписників події ніколи не створює діагностику missing handler. Пакет розміщує compiler analyzer і IDE code-fix assembly у `analyzers/dotnet/cs`; runtime-залежностей Roslyn немає. Тести перевіряють ID, severity, позицію у вихідному коді, негативні приклади та застосовані виправлення.
+
 ## Application pipeline
 
 - `IFluxBehavior<TMessage, TResult>` отримує типізоване повідомлення, immutable `FluxContext`, `FluxNext<TResult>` і токен скасування. Поведінка може виконувати дії до/після `next`, замінити чи трансформувати результат, кинути виняток або перервати конвеєр, не викликаючи `next`.

@@ -66,6 +66,12 @@ caller -> StreamAsync -> ordered stream behaviors -> one stream handler -> lazy 
 
 - The working sample is in `examples/GeneratedDispatch/`.
 
+## Compile-time diagnostics
+
+`Sunmeat.Flux.Analyzers` ships the `FLUX001`–`FLUX010` diagnostics and two focused code fixes. `FLUX001` checks duplicate scalar/stream handlers in one explicit builder chain or expression-bodied `AddFlux` options configuration. `FLUX002` reports a missing scalar/stream handler only when the registry is created by a visible `Flux.Create()...Build()` chain and the concrete dispatch is in the same method; it does not inspect event publication, DI containers, assembly scanning, or chains using `AddGeneratedHandlers()`. `FLUX003` and `FLUX006` identify abstract/ref-like and open/inaccessible/non-constructible direct handlers. `FLUX004` finds messages with conflicting response/item contracts. `FLUX005` reports omitted/default cancellation tokens in nested dispatches from handlers and behaviors. `FLUX007` detects repeated `AddGeneratedHandlers()` calls in the same builder chain. `FLUX008` finds standalone ignored `Task`/`ValueTask` dispatch calls; its code fix is offered only where adding `await` is valid in an async method. `FLUX009` requires a singleton DI registration and a matching `AddScoped<T>()` dependency visible in this compilation. `FLUX010` detects direct dispatch of the exact message type handled by the current handler/behavior.
+
+These are proof-bounded checks, not whole-program assumptions: injected/external registries, conditional or scanned registrations, indirect dependency graphs, and cross-message recursion are not inferred. Absence of event subscribers never produces a missing-handler diagnostic. The package places the compiler analyzer and IDE code-fix assembly under `analyzers/dotnet/cs`; the package has no Roslyn runtime dependencies. Analyzer and code-fix tests assert IDs, severities, source locations, negative cases, and applied edits.
+
 ## Application pipeline
 
 - `IFluxBehavior<TMessage, TResult>` receives the typed message, immutable `FluxContext`, `FluxNext<TResult>`, and cancellation token. It can execute before/after `next`, replace or transform the result, throw, or short-circuit by returning without invoking `next`.

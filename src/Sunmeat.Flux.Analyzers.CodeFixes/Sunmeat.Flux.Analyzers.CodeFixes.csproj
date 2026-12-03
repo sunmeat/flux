@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <PackageId>Sunmeat.Flux.Analyzers.CodeFixes</PackageId>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" PrivateAssets="all" />
+    <PackageReference Include="System.Composition.AttributedModel" PrivateAssets="all" />
+    <ProjectReference Include="../Sunmeat.Flux.Analyzers/Sunmeat.Flux.Analyzers.csproj" />
+  </ItemGroup>
+</Project>

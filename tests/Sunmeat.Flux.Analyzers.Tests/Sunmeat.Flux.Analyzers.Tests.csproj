@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" />
+    <PackageReference Include="System.Composition.AttributedModel" />
+    <PackageReference Include="xunit" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <IncludeAssets>runtime;build;native;contentfiles;analyzers;buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+    <ProjectReference Include="../../src/Sunmeat.Flux/Sunmeat.Flux.csproj" />
+    <ProjectReference Include="../../src/Sunmeat.Flux.DependencyInjection/Sunmeat.Flux.DependencyInjection.csproj" />
+    <ProjectReference Include="../../src/Sunmeat.Flux.Analyzers/Sunmeat.Flux.Analyzers.csproj" />
+    <ProjectReference Include="../../src/Sunmeat.Flux.Analyzers.CodeFixes/Sunmeat.Flux.Analyzers.CodeFixes.csproj" />
+  </ItemGroup>
+</Project>
