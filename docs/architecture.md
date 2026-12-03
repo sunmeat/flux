@@ -19,7 +19,7 @@ Event-bus adapters ───> event contracts / runtime abstractions
 - **Core contracts:** messages, handlers, mediator-facing interfaces, and pipeline contracts. The core library must not depend on a DI container, transport, logging provider, or telemetry SDK.
 - **Dispatch runtime:** the `FluxBuilder` collects explicitly registered typed handlers and `Build` creates an immutable `FrozenDictionary` snapshot. The runtime resolves the concrete message type and dispatches through typed invoker interfaces. `IServiceProvider`, `dynamic`, `DynamicInvoke`, and `MethodInfo.Invoke` are not used.
 - **Integration packages:** optional adapters own external framework dependencies. They must not make those dependencies flow transitively into the core package.
-- **Event bus:** events are a distinct publish-only contract, not a request/reply operation. The local publisher runs matching handlers in registration order and propagates handler exceptions. Durable delivery or a remote transport is a separate capability; local publishing does not imply persistence or delivery guarantees.
+- **Event bus:** events are a distinct publish-only contract, not a request/reply operation. Routing uses the exact generic event type. Subscribers can be added and disposed safely while publications take an immutable snapshot. The default sequential fail-fast strategy returns a report with failed and skipped handlers; continue-on-error and bounded-parallel strategies are opt-in. Reports preserve exceptions and expose an explicit `ThrowIfFailed` operation. Durable delivery or a remote transport is a separate capability; local publishing does not imply persistence or exactly-once delivery.
 
 ## Message model and flow
 
@@ -28,7 +28,7 @@ Event-bus adapters ───> event contracts / runtime abstractions
 - `IRequest<TResponse>` is the common single-handler request abstraction.
 - `INotification` is a local fan-out message. `IEvent` is an event-specific notification contract; `IEventBus` publishes events separately from mediator requests.
 - `IRequestHandler<TRequest, TResponse>`, command/query handlers, and event handlers are statically typed contracts.
-- `IFlux`, `ISender`, and `IPublisher` expose local mediator operations. No `IServiceCollection` or `IServiceProvider` is required.
+- `IFlux`, `ISender`, `IPublisher`, and `IEventBus` expose local mediator/event operations. No `IServiceCollection` or `IServiceProvider` is required.
 - `Handle` / `HandleSync` register delegates. `Register` supports typed handler classes, existing instances, and per-dispatch factories. Handler types require a public parameterless constructor; factories are the extension point for externally constructed handlers.
 - A built `IFlux` is an immutable registry snapshot. Registrations added to the builder later do not affect earlier instances.
 - `IPipelineBehavior` is currently a contract only; pipeline execution and behavior registration are future work.
@@ -45,7 +45,7 @@ The intended event path is:
 producer -> event bus -> zero or more event handlers / optional transport adapter
 ```
 
-Requests require exactly one handler; duplicate registrations fail during builder configuration and missing handlers fail on dispatch with structured exceptions. Events support zero or more handlers, run sequentially in registration order, and propagate the first handler exception. Cancellation is checked before invoking handlers and passed through. There is no exception aggregation or silent failure policy.
+Requests require exactly one handler; duplicate registrations fail during builder configuration and missing handlers fail on dispatch with structured exceptions. Events support zero or more handlers. Sequential modes preserve registration order; fail-fast marks later handlers as skipped, while continue-on-error records each failure and proceeds. Bounded parallel mode starts no more workers than `MaxDegreeOfParallelism`, awaits all workers, and returns outcomes in registration order. Cancellation marks handlers that are not invoked as canceled, passes the token to active handlers, and awaits active work. All failures are retained in the report and aggregated; none are silently discarded.
 
 ## Performance and reliability constraints
 

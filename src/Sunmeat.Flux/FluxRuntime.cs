@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Frozen;
 using System.Threading;
 using System.Threading.Tasks;
@@ -37,11 +38,15 @@ internal sealed class RequestInvoker<TRequest, TResult> : IRequestInvoker<TResul
 internal interface IEventInvoker
 {
     Type MessageType { get; }
-
-    ValueTask Invoke(object @event, CancellationToken cancellationToken);
 }
 
-internal sealed class EventInvoker<TEvent> : IEventInvoker
+internal interface IEventInvoker<in TEvent> : IEventInvoker
+    where TEvent : IEvent
+{
+    ValueTask Invoke(TEvent @event, CancellationToken cancellationToken);
+}
+
+internal sealed class EventInvoker<TEvent> : IEventInvoker<TEvent>
     where TEvent : IEvent
 {
     private readonly Func<TEvent, CancellationToken, ValueTask> _handler;
@@ -53,21 +58,27 @@ internal sealed class EventInvoker<TEvent> : IEventInvoker
 
     public Type MessageType => typeof(TEvent);
 
-    public ValueTask Invoke(object @event, CancellationToken cancellationToken) =>
-        _handler((TEvent)@event, cancellationToken);
+    public ValueTask Invoke(TEvent @event, CancellationToken cancellationToken) =>
+        _handler(@event, cancellationToken);
 }
 
-internal sealed class FluxRuntime : IFlux, IEventBus
+internal sealed class FluxRuntime : IFlux
 {
     private readonly FrozenDictionary<Type, IRequestInvoker> _requestHandlers;
-    private readonly FrozenDictionary<Type, IEventInvoker[]> _eventHandlers;
+    private readonly ConcurrentDictionary<Type, EventSubscriptionSet> _eventHandlers = new();
+    private readonly EventPublicationOptions _eventPublicationOptions;
 
     internal FluxRuntime(
         FrozenDictionary<Type, IRequestInvoker> requestHandlers,
-        FrozenDictionary<Type, IEventInvoker[]> eventHandlers)
+        FrozenDictionary<Type, IEventInvoker[]> eventHandlers,
+        EventPublicationOptions eventPublicationOptions)
     {
         _requestHandlers = requestHandlers;
-        _eventHandlers = eventHandlers;
+        _eventPublicationOptions = eventPublicationOptions;
+        foreach (var (eventType, handlers) in eventHandlers)
+        {
+            _eventHandlers.TryAdd(eventType, new EventSubscriptionSet(handlers));
+        }
     }
 
     public ValueTask SendAsync<TCommand>(
@@ -101,20 +112,68 @@ internal sealed class FluxRuntime : IFlux, IEventBus
         CancellationToken cancellationToken = default) =>
         SendRequest<TResult>(query, HandlerKind.Query, cancellationToken);
 
-    public ValueTask PublishAsync<TEvent>(
+    public IDisposable Subscribe<TEvent>(IEventHandler<TEvent> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        return Subscribe<TEvent>(handler.Handle);
+    }
+
+    public IDisposable Subscribe<TEvent>(Func<TEvent, CancellationToken, ValueTask> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        var subscriptions = _eventHandlers.GetOrAdd(
+            typeof(TEvent),
+            static _ => new EventSubscriptionSet());
+        return subscriptions.Add(new EventInvoker<TEvent>(handler));
+    }
+
+    public IDisposable SubscribeSync<TEvent>(Action<TEvent> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        return Subscribe<TEvent>((@event, _) =>
+        {
+            handler(@event);
+            return ValueTask.CompletedTask;
+        });
+    }
+
+    public IDisposable SubscribeSync<TEvent>(Action<TEvent, CancellationToken> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        return Subscribe<TEvent>((@event, cancellationToken) =>
+        {
+            handler(@event, cancellationToken);
+            return ValueTask.CompletedTask;
+        });
+    }
+
+    public ValueTask<PublicationReport> PublishAsync<TEvent>(
         TEvent @event,
         CancellationToken cancellationToken = default)
         where TEvent : IEvent
     {
         ArgumentNullException.ThrowIfNull(@event);
-        return PublishEvent(@event, cancellationToken);
-    }
+        _eventHandlers.TryGetValue(typeof(TEvent), out var subscriptions);
+        var handlers = subscriptions?.Snapshot ?? Array.Empty<EventSubscriptionEntry>();
 
-    public ValueTask Publish<TEvent>(
-        TEvent @event,
-        CancellationToken cancellationToken = default)
-        where TEvent : IEvent =>
-        PublishAsync(@event, cancellationToken);
+        return _eventPublicationOptions.Strategy switch
+        {
+            EventPublicationStrategy.SequentialFailFast =>
+                PublishSequential(@event, handlers, cancellationToken, continueOnError: false),
+            EventPublicationStrategy.SequentialContinueOnError =>
+                PublishSequential(@event, handlers, cancellationToken, continueOnError: true),
+            EventPublicationStrategy.BoundedParallel =>
+                PublishParallel(@event, handlers, cancellationToken, _eventPublicationOptions.MaxDegreeOfParallelism),
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(_eventPublicationOptions.Strategy),
+                _eventPublicationOptions.Strategy,
+                "Unknown event publication strategy.")
+        };
+    }
 
     private ValueTask<TResult> SendRequest<TResult>(
         object request,
@@ -143,44 +202,253 @@ internal sealed class FluxRuntime : IFlux, IEventBus
         return invoker.Invoke(request, cancellationToken);
     }
 
-    private ValueTask PublishEvent<TEvent>(TEvent @event, CancellationToken cancellationToken)
+    private static ValueTask<PublicationReport> PublishSequential<TEvent>(
+        TEvent @event,
+        EventSubscriptionEntry[] handlers,
+        CancellationToken cancellationToken,
+        bool continueOnError)
         where TEvent : IEvent
     {
-        if (!_eventHandlers.TryGetValue(@event.GetType(), out var handlers) || handlers.Length == 0)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            return ValueTask.CompletedTask;
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
+        var results = new PublicationResult[handlers.Length];
         for (var index = 0; index < handlers.Length; index++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var operation = handlers[index].Invoke(@event, cancellationToken);
-            if (!operation.IsCompletedSuccessfully)
+            if (cancellationToken.IsCancellationRequested)
             {
-                return PublishRemaining(@event, handlers, index, operation, cancellationToken);
+                FillCanceled(results, index, cancellationToken);
+                return new ValueTask<PublicationReport>(new PublicationReport(results, cancellationRequested: true));
             }
 
-            operation.GetAwaiter().GetResult();
+            ValueTask operation;
+            try
+            {
+                operation = ((IEventInvoker<TEvent>)handlers[index].Handler).Invoke(@event, cancellationToken);
+            }
+            catch (OperationCanceledException exception)
+            {
+                results[index] = new PublicationResult(index, PublicationStatus.Canceled, exception);
+                FillAfterStop(results, index + 1, cancellationToken);
+                return new ValueTask<PublicationReport>(
+                    new PublicationReport(results, cancellationToken.IsCancellationRequested));
+            }
+            catch (Exception exception)
+            {
+                results[index] = new PublicationResult(index, PublicationStatus.Failed, exception);
+                if (!continueOnError)
+                {
+                    FillSkipped(results, index + 1);
+                    return new ValueTask<PublicationReport>(new PublicationReport(results, false));
+                }
+
+                continue;
+            }
+
+            if (operation.IsCompletedSuccessfully)
+            {
+                operation.GetAwaiter().GetResult();
+                results[index] = new PublicationResult(index, PublicationStatus.Succeeded, null);
+                continue;
+            }
+
+            return AwaitSequential(
+                @event,
+                handlers,
+                results,
+                index,
+                operation,
+                cancellationToken,
+                continueOnError);
         }
 
-        return ValueTask.CompletedTask;
+        return new ValueTask<PublicationReport>(
+            new PublicationReport(results, cancellationToken.IsCancellationRequested));
     }
 
-    private static async ValueTask PublishRemaining<TEvent>(
+    private static async ValueTask<PublicationReport> AwaitSequential<TEvent>(
         TEvent @event,
-        IEventInvoker[] handlers,
-        int currentIndex,
+        EventSubscriptionEntry[] handlers,
+        PublicationResult[] results,
+        int firstIndex,
         ValueTask currentOperation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool continueOnError)
         where TEvent : IEvent
     {
-        await currentOperation.ConfigureAwait(false);
-        for (var index = currentIndex + 1; index < handlers.Length; index++)
+        for (var index = firstIndex; index < handlers.Length; index++)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await handlers[index].Invoke(@event, cancellationToken).ConfigureAwait(false);
+            if (index != firstIndex && cancellationToken.IsCancellationRequested)
+            {
+                FillCanceled(results, index, cancellationToken);
+                break;
+            }
+
+            var operation = currentOperation;
+            if (index != firstIndex)
+            {
+                try
+                {
+                    operation = ((IEventInvoker<TEvent>)handlers[index].Handler)
+                        .Invoke(@event, cancellationToken);
+                }
+                catch (OperationCanceledException exception)
+                {
+                    results[index] = new PublicationResult(index, PublicationStatus.Canceled, exception);
+                    FillAfterStop(results, index + 1, cancellationToken);
+                    break;
+                }
+                catch (Exception exception)
+                {
+                    results[index] = new PublicationResult(index, PublicationStatus.Failed, exception);
+                    if (!continueOnError)
+                    {
+                        FillSkipped(results, index + 1);
+                        break;
+                    }
+
+                    continue;
+                }
+            }
+
+            try
+            {
+                await operation.ConfigureAwait(false);
+                results[index] = new PublicationResult(index, PublicationStatus.Succeeded, null);
+            }
+            catch (OperationCanceledException exception)
+            {
+                results[index] = new PublicationResult(index, PublicationStatus.Canceled, exception);
+                FillAfterStop(results, index + 1, cancellationToken);
+                break;
+            }
+            catch (Exception exception)
+            {
+                results[index] = new PublicationResult(index, PublicationStatus.Failed, exception);
+                if (!continueOnError)
+                {
+                    FillSkipped(results, index + 1);
+                    break;
+                }
+            }
+        }
+
+        return new PublicationReport(results, cancellationToken.IsCancellationRequested);
+    }
+
+    private static ValueTask<PublicationReport> PublishParallel<TEvent>(
+        TEvent @event,
+        EventSubscriptionEntry[] handlers,
+        CancellationToken cancellationToken,
+        int maxDegreeOfParallelism)
+        where TEvent : IEvent
+    {
+        if (handlers.Length == 0)
+        {
+            return new ValueTask<PublicationReport>(
+                new PublicationReport(Array.Empty<PublicationResult>(), cancellationToken.IsCancellationRequested));
+        }
+
+        var results = new PublicationResult[handlers.Length];
+        var workerCount = Math.Min(handlers.Length, maxDegreeOfParallelism);
+        return RunParallel(@event, handlers, results, cancellationToken, workerCount);
+    }
+
+    private static async ValueTask<PublicationReport> RunParallel<TEvent>(
+        TEvent @event,
+        EventSubscriptionEntry[] handlers,
+        PublicationResult[] results,
+        CancellationToken cancellationToken,
+        int workerCount)
+        where TEvent : IEvent
+    {
+        var nextIndex = -1;
+        var workers = new Task[workerCount];
+        for (var worker = 0; worker < workers.Length; worker++)
+        {
+            workers[worker] = Task.Run(() =>
+                ParallelWorker(@event, handlers, results, cancellationToken, () =>
+                    Interlocked.Increment(ref nextIndex)));
+        }
+
+        await Task.WhenAll(workers).ConfigureAwait(false);
+        return new PublicationReport(results, cancellationToken.IsCancellationRequested);
+    }
+
+    private static async Task ParallelWorker<TEvent>(
+        TEvent @event,
+        EventSubscriptionEntry[] handlers,
+        PublicationResult[] results,
+        CancellationToken cancellationToken,
+        Func<int> getNextIndex)
+        where TEvent : IEvent
+    {
+        while (true)
+        {
+            var index = getNextIndex();
+            if (index >= handlers.Length)
+            {
+                return;
+            }
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                results[index] = new PublicationResult(
+                    index,
+                    PublicationStatus.Canceled,
+                    new OperationCanceledException(cancellationToken));
+                continue;
+            }
+
+            try
+            {
+                await ((IEventInvoker<TEvent>)handlers[index].Handler)
+                    .Invoke(@event, cancellationToken)
+                    .ConfigureAwait(false);
+                results[index] = new PublicationResult(index, PublicationStatus.Succeeded, null);
+            }
+            catch (OperationCanceledException exception)
+            {
+                results[index] = new PublicationResult(index, PublicationStatus.Canceled, exception);
+            }
+            catch (Exception exception)
+            {
+                results[index] = new PublicationResult(index, PublicationStatus.Failed, exception);
+            }
+        }
+    }
+
+    private static void FillSkipped(PublicationResult[] results, int startIndex)
+    {
+        for (var index = startIndex; index < results.Length; index++)
+        {
+            results[index] = new PublicationResult(index, PublicationStatus.Skipped, null);
+        }
+    }
+
+    private static void FillCanceled(
+        PublicationResult[] results,
+        int startIndex,
+        CancellationToken cancellationToken)
+    {
+        for (var index = startIndex; index < results.Length; index++)
+        {
+            results[index] = new PublicationResult(
+                index,
+                PublicationStatus.Canceled,
+                new OperationCanceledException(cancellationToken));
+        }
+    }
+
+    private static void FillAfterStop(
+        PublicationResult[] results,
+        int startIndex,
+        CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            FillCanceled(results, startIndex, cancellationToken);
+        }
+        else
+        {
+            FillSkipped(results, startIndex);
         }
     }
 

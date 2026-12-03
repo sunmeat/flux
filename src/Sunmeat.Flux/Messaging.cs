@@ -55,18 +55,18 @@ public interface ISender
 }
 
 /// <summary>
-/// Publishes notifications to their registered handlers.
+/// Publishes events to their registered handlers.
 /// </summary>
 public interface IPublisher
 {
     /// <summary>
-    /// Publishes a notification.
+    /// Publishes an event.
     /// </summary>
     /// <typeparam name="TEvent">The event type.</typeparam>
     /// <param name="event">The event to publish.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A value task that represents the publish operation.</returns>
-    ValueTask PublishAsync<TEvent>(
+    /// <returns>A value task containing the outcome report for all subscribers.</returns>
+    ValueTask<PublicationReport> PublishAsync<TEvent>(
         TEvent @event,
         CancellationToken cancellationToken = default)
         where TEvent : IEvent;
@@ -75,24 +75,48 @@ public interface IPublisher
 /// <summary>
 /// Combines typed request sending and event publishing.
 /// </summary>
-public interface IFlux : ISender, IPublisher
+public interface IFlux : ISender, IEventBus
 {
 }
 
 /// <summary>
 /// Publishes events independently of request-response dispatch.
 /// </summary>
-public interface IEventBus
+public interface IEventBus : IPublisher
 {
     /// <summary>
-    /// Publishes an event.
+    /// Subscribes an event handler.
     /// </summary>
-    /// <typeparam name="TEvent">The event type.</typeparam>
-    /// <param name="event">The event to publish.</param>
-    /// <param name="cancellationToken">The cancellation token.</param>
-    /// <returns>A value task that represents the publish operation.</returns>
-    ValueTask Publish<TEvent>(
-        TEvent @event,
-        CancellationToken cancellationToken = default)
+    /// <typeparam name="TEvent">The exact event type to subscribe to.</typeparam>
+    /// <param name="handler">The event handler instance.</param>
+    /// <returns>A subscription that can be disposed to unsubscribe.</returns>
+    IDisposable Subscribe<TEvent>(IEventHandler<TEvent> handler)
+        where TEvent : IEvent;
+
+    /// <summary>
+    /// Subscribes an asynchronous event handler.
+    /// </summary>
+    /// <typeparam name="TEvent">The exact event type to subscribe to.</typeparam>
+    /// <param name="handler">The event handler delegate.</param>
+    /// <returns>A subscription that can be disposed to unsubscribe.</returns>
+    IDisposable Subscribe<TEvent>(Func<TEvent, CancellationToken, ValueTask> handler)
+        where TEvent : IEvent;
+
+    /// <summary>
+    /// Subscribes a synchronous event handler.
+    /// </summary>
+    /// <typeparam name="TEvent">The exact event type to subscribe to.</typeparam>
+    /// <param name="handler">The event handler delegate.</param>
+    /// <returns>A subscription that can be disposed to unsubscribe.</returns>
+    IDisposable SubscribeSync<TEvent>(Action<TEvent> handler)
+        where TEvent : IEvent;
+
+    /// <summary>
+    /// Subscribes a synchronous event handler that receives a cancellation token.
+    /// </summary>
+    /// <typeparam name="TEvent">The exact event type to subscribe to.</typeparam>
+    /// <param name="handler">The event handler delegate.</param>
+    /// <returns>A subscription that can be disposed to unsubscribe.</returns>
+    IDisposable SubscribeSync<TEvent>(Action<TEvent, CancellationToken> handler)
         where TEvent : IEvent;
 }

@@ -51,7 +51,9 @@ public sealed record ChangeName(string Name) : ICommand;
 
 Handlers can be synchronous or return `ValueTask<TResult>`/`ValueTask`. Register an existing handler instance with `Register<TRequest, TResult>(handler)`, a handler type with `Register<TRequest, TResult, THandler>()`, or a factory with `Register<TRequest, TResult>(() => handler)`. Handler types and factories create a handler per dispatch; instances are reused. The core package has no DI dependency.
 
-`PublishAsync` invokes event handlers in registration order. Events without subscribers complete successfully. Handler exceptions propagate to the publisher; publishing does not imply persistence or remote delivery.
+`IFlux` is also an `IEventBus`. Subscribe with `Subscribe` or `SubscribeSync`; the returned `IDisposable` removes that subscription. Event routing uses the exact generic event type. By default, `PublishAsync` invokes handlers sequentially and stops after the first failure. Configure `SequentialContinueOnError` or `BoundedParallel` through `EventPublicationOptions`. The publication report preserves every handler status and exception; `ThrowIfFailed()` throws the collected failures as an `AggregateException`.
+
+No subscribers is a successful publication. Cancellation is represented in the report, and active bounded-parallel handlers are awaited before publication completes. In-process publication provides neither durable delivery nor exactly-once guarantees.
 
 ## License
 

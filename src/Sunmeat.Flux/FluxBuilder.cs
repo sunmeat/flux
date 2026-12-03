@@ -13,7 +13,8 @@ public static class Flux
     /// Creates a new handler registry builder.
     /// </summary>
     /// <returns>A new builder.</returns>
-    public static FluxBuilder Create() => new();
+    public static FluxBuilder Create(EventPublicationOptions? eventPublicationOptions = null) =>
+        new(eventPublicationOptions);
 }
 
 /// <summary>
@@ -23,6 +24,24 @@ public sealed class FluxBuilder
 {
     private readonly Dictionary<Type, IRequestInvoker> _requestHandlers = new();
     private readonly Dictionary<Type, List<IEventInvoker>> _eventHandlers = new();
+    private EventPublicationOptions _eventPublicationOptions;
+
+    internal FluxBuilder(EventPublicationOptions? eventPublicationOptions)
+    {
+        _eventPublicationOptions = eventPublicationOptions ?? new EventPublicationOptions();
+        _eventPublicationOptions.Validate();
+    }
+
+    /// <summary>
+    /// Sets event publication strategy and concurrency options.
+    /// </summary>
+    public FluxBuilder WithEventPublicationOptions(EventPublicationOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        options.Validate();
+        _eventPublicationOptions = options;
+        return this;
+    }
 
     /// <summary>
     /// Registers an asynchronous handler for a command that does not return a result.
@@ -88,6 +107,45 @@ public sealed class FluxBuilder
     {
         ArgumentNullException.ThrowIfNull(handler);
         AddEvent(new EventInvoker<TEvent>(handler));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an asynchronous event handler.
+    /// </summary>
+    public FluxBuilder Subscribe<TEvent>(IEventHandler<TEvent> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        return Subscribe<TEvent>(handler.Handle);
+    }
+
+    /// <summary>
+    /// Registers an asynchronous event handler.
+    /// </summary>
+    public FluxBuilder Subscribe<TEvent>(Func<TEvent, CancellationToken, ValueTask> handler)
+        where TEvent : IEvent =>
+        HandleEvent(handler);
+
+    /// <summary>
+    /// Registers a synchronous event handler.
+    /// </summary>
+    public FluxBuilder SubscribeSync<TEvent>(Action<TEvent> handler)
+        where TEvent : IEvent =>
+        HandleEventSync(handler);
+
+    /// <summary>
+    /// Registers a synchronous event handler that receives a cancellation token.
+    /// </summary>
+    public FluxBuilder SubscribeSync<TEvent>(Action<TEvent, CancellationToken> handler)
+        where TEvent : IEvent
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddEvent(new EventInvoker<TEvent>((@event, cancellationToken) =>
+        {
+            handler(@event, cancellationToken);
+            return ValueTask.CompletedTask;
+        }));
         return this;
     }
 
@@ -316,7 +374,7 @@ public sealed class FluxBuilder
         var events = _eventHandlers.ToFrozenDictionary(
             pair => pair.Key,
             pair => pair.Value.ToArray());
-        return new FluxRuntime(requests, events);
+        return new FluxRuntime(requests, events, _eventPublicationOptions);
     }
 
     private void AddRequest(IRequestInvoker invoker, HandlerKind kind)

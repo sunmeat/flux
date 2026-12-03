@@ -273,17 +273,16 @@ public sealed class FluxTests
     }
 
     [Fact]
-    public async Task PublishAsync_PropagatesHandlerExceptions()
+    public async Task PublishAsync_ReportsHandlerExceptions()
     {
         var expected = new InvalidOperationException("handler failed");
         var flux = Flux.Create()
             .HandleEventSync<SampleEvent>(_ => throw expected)
             .Build();
 
-        var actual = await Assert.ThrowsAsync<InvalidOperationException>(
-            async () => await flux.PublishAsync(new SampleEvent()));
+        var report = await flux.PublishAsync(new SampleEvent());
 
-        Assert.Same(expected, actual);
+        Assert.Same(expected, Assert.Single(report.AggregateException!.InnerExceptions));
     }
 
     [Fact]
