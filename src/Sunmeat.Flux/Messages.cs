@@ -39,6 +39,14 @@ public interface IQuery<out TResponse> : IRequest<TResponse>
 }
 
 /// <summary>
+/// A request that produces a lazily enumerated stream of items.
+/// </summary>
+/// <typeparam name="TItem">The stream item type.</typeparam>
+public interface IStreamRequest<out TItem> : IMessage
+{
+}
+
+/// <summary>
 /// A message that can be delivered to multiple local handlers.
 /// </summary>
 public interface INotification : IMessage

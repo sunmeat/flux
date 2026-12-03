@@ -14,6 +14,9 @@ public enum HandlerKind
     /// <summary>A read-only query.</summary>
     Query,
 
+    /// <summary>A streaming request.</summary>
+    Stream,
+
     /// <summary>A published event.</summary>
     Event
 }

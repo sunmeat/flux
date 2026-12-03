@@ -27,6 +27,7 @@ Event-bus adapters ───> event contracts / runtime abstractions
 - `ICommand` / `ICommand<TResponse>` represent state-changing requests; the non-generic command uses `Unit`.
 - `IQuery<TResponse>` represents a read request.
 - `IRequest<TResponse>` is the common single-handler request abstraction.
+- `IStreamRequest<TItem>` represents a single-handler request that produces a lazy asynchronous item stream.
 - `INotification` is a local fan-out message. `IEvent` is an event-specific notification contract; `IEventBus` publishes events separately from mediator requests.
 - `IRequestHandler<TRequest, TResponse>`, command/query handlers, and event handlers are statically typed contracts.
 - `IFlux`, `ISender`, `IPublisher`, and `IEventBus` expose local mediator/event operations. No `IServiceCollection` or `IServiceProvider` is required.
@@ -40,9 +41,18 @@ The implemented request path is:
 caller -> sender -> ordered behavior pipeline -> one registered request handler -> response
 ```
 
+The streaming request path is separate from scalar request/response dispatch:
+
+```text
+caller -> StreamAsync -> ordered stream behaviors -> one stream handler -> lazy item enumeration
+```
+
+`StreamAsync` does not invoke the handler or buffer results until enumeration starts. Each enumeration starts a new dispatch; cancellation from the dispatch call and enumerator is propagated. Consumers should dispose enumerators, including when stopping early, so iterator resources are released.
+
 ## Application pipeline
 
 - `IFluxBehavior<TMessage, TResult>` receives the typed message, immutable `FluxContext`, `FluxNext<TResult>`, and cancellation token. It can execute before/after `next`, replace or transform the result, throw, or short-circuit by returning without invoking `next`.
+- Streaming pipelines use `IFluxStreamBehavior<TRequest, TItem>` and `FluxStreamNext<TItem>`. `UseStream` supports global typed instances/types and exact request/item registrations; global behaviors precede per-message behaviors, and the first registration is outermost. Behaviors can transform items, run before/after enumeration, or short-circuit with another lazy stream.
 - `Use<TBehavior>()` registers a global behavior instance. It participates only in pipelines for message/result pairs it implements. `Use<TMessage, TResult, TBehavior>()` and the instance overload register a behavior for one exact message/result pair.
 - `UseOpenGeneric(typeof(Behavior<,>))` accepts a two-parameter open generic behavior with a public parameterless constructor. It is closed and constructed once during `Build()`, and then the typed behavior instance is cached in that request pipeline. Type closing/reflection is build-time only, never per dispatch.
 - Ordering is deterministic: global registrations in registration order precede per-message registrations in registration order. The first behavior is outermost. Validation extension points are inserted before other per-message behaviors, preserving validator registration order.
@@ -56,9 +66,10 @@ caller -> sender -> ordered behavior pipeline -> one registered request handler 
 ## Microsoft.Extensions.DependencyInjection integration
 
 - `AddFlux` registers one singleton `IFlux`, with `ISender`, `IPublisher`, and `IEventBus` resolving to that same dispatcher. The singleton retains an `IServiceScopeFactory`, never the root `IServiceProvider`; repeated `AddFlux` calls on one service collection fail explicitly.
-- `FluxOptions.RegisterHandler`, `RegisterCommandHandler`, `RegisterEventHandler`, and `RegisterBehavior` accept implementation types or provider-aware factories and a Microsoft `ServiceLifetime`. Optional `Scan` discovers closed handlers/behaviors and open generic behaviors, can filter scanned types, and defaults scanned implementations to scoped lifetime.
+- `FluxOptions.RegisterHandler`, `RegisterStreamHandler`, `RegisterCommandHandler`, `RegisterEventHandler`, `RegisterBehavior`, and `RegisterStreamBehavior` accept implementation types or provider-aware factories and a Microsoft `ServiceLifetime`. Optional `Scan` discovers closed scalar/stream handlers and behaviors plus open scalar behaviors, can filter scanned types, and defaults scanned implementations to scoped lifetime.
 - Typed and open-generic DI behaviors run in the registration order configured through `FluxOptions`; the first registration is the outer middleware.
 - Each request dispatch creates an `AsyncServiceScope` shared by its behaviors and request handler; each event-subscriber invocation gets an independent scope. A scope remains alive until the dispatch/handler finishes and is disposed asynchronously. Synchronous `IDisposable` and asynchronous `IAsyncDisposable` components are both disposed by the DI scope. Bounded-parallel event handlers each own a separate scope; default event publication stays sequential fail-fast.
+- Each streaming enumeration creates an async DI scope before resolving stream behaviors/handler and keeps it alive until enumeration completes, is canceled, throws, or its enumerator is disposed. Re-enumerating the same `IAsyncEnumerable<TItem>` creates a fresh dispatch and scope.
 - DI behaviors resolve from the current request-dispatch scope. Nested requests create a child dispatch scope and restore the parent's scope after completion. Behavior instances and scoped dependencies are not stored in the core pipeline delegate cache.
 - The ambient DI scope is associated with its Flux registration owner so nested calls between separate Flux containers cannot resolve handlers from the wrong provider.
 - Every DI registration is resolved by a unique keyed service registration. This preserves distinct event handlers and behavior registrations even when they share the same service interface. Scoped/transient factory delegates receive the corresponding invocation scope's provider; singleton factories follow normal container root-lifetime rules.

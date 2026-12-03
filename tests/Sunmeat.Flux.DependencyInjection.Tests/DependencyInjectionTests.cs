@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 using Sunmeat.Flux.DependencyInjection;
 using Xunit;
@@ -7,6 +8,51 @@ namespace Sunmeat.Flux.DependencyInjection.Tests;
 
 public sealed class DependencyInjectionTests
 {
+    [Fact]
+    public async Task StreamHandlerScope_LivesUntilEnumerationIsDisposedAndIsFreshPerEnumeration()
+    {
+        StreamingResource.DisposalCount = 0;
+        ScopedStreamingBehavior.ResourceIds.Clear();
+        var services = new ServiceCollection();
+        services.AddScoped<StreamingResource>();
+        services.AddFlux(options =>
+        {
+            options.RegisterStreamBehavior<StreamingRequest, Guid, ScopedStreamingBehavior>();
+            options.RegisterStreamHandler<StreamingRequest, Guid, ScopedStreamingHandler>();
+        });
+
+        await using var provider = services.BuildServiceProvider(new ServiceProviderOptions
+        {
+            ValidateScopes = true,
+            ValidateOnBuild = true
+        });
+        var sender = provider.GetRequiredService<ISender>();
+
+        var firstId = Guid.Empty;
+        await foreach (var id in sender.StreamAsync(new StreamingRequest()))
+        {
+            firstId = id;
+            Assert.NotEqual(Guid.Empty, id);
+            Assert.Equal(0, StreamingResource.DisposalCount);
+            break;
+        }
+
+        Assert.Equal(firstId, Assert.Single(ScopedStreamingBehavior.ResourceIds));
+        Assert.Equal(1, StreamingResource.DisposalCount);
+        var secondPass = new List<Guid>();
+        await foreach (var id in sender.StreamAsync(new StreamingRequest()))
+        {
+            secondPass.Add(id);
+        }
+
+        Assert.Equal(2, secondPass.Count);
+        Assert.All(secondPass, id => Assert.Equal(secondPass[0], id));
+        Assert.NotEqual(Guid.Empty, secondPass[0]);
+        Assert.NotEqual(firstId, secondPass[0]);
+        Assert.Equal(2, ScopedStreamingBehavior.ResourceIds.Count);
+        Assert.Equal(2, StreamingResource.DisposalCount);
+    }
+
     [Fact]
     public async Task AddFlux_ResolvesScopedHandlerAndDependenciesWithoutRootScopeCapture()
     {
@@ -251,6 +297,25 @@ public sealed class DependencyInjectionTests
     }
 
     [Fact]
+    public async Task AssemblyScanning_RegistersStreamingHandlers()
+    {
+        var services = new ServiceCollection();
+        services.AddFlux(options => options.Scan(
+            type => type == typeof(ScannedStreamingHandler),
+            typeof(ScannedStreamingHandler).Assembly));
+
+        await using var provider = services.BuildServiceProvider();
+        var items = new List<int>();
+        await foreach (var item in provider.GetRequiredService<ISender>()
+            .StreamAsync(new ScannedStreamingRequest()))
+        {
+            items.Add(item);
+        }
+
+        Assert.Equal(new[] { 24 }, items);
+    }
+
+    [Fact]
     public async Task NestedDispatch_ResolvesHandlersInIndependentScopesAndInheritsContext()
     {
         NestedDispatchState.ParentContext = null;
@@ -356,6 +421,10 @@ public sealed class DependencyInjectionTests
 
     private sealed record ScopedQuery : IQuery<Guid>;
 
+    private sealed record StreamingRequest : IStreamRequest<Guid>;
+
+    private sealed record ScannedStreamingRequest : IStreamRequest<int>;
+
     private sealed record WriteCommand : ICommand;
 
     private sealed record TransientQuery : IQuery<int>;
@@ -385,6 +454,70 @@ public sealed class DependencyInjectionTests
         public Guid Id { get; } = Guid.NewGuid();
 
         public void Dispose() => Interlocked.Increment(ref SyncDisposalCount);
+    }
+
+    private sealed class StreamingResource : IAsyncDisposable
+    {
+        public static int DisposalCount;
+
+        public Guid Id { get; } = Guid.NewGuid();
+
+        public ValueTask DisposeAsync()
+        {
+            Interlocked.Increment(ref DisposalCount);
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class ScopedStreamingHandler(StreamingResource resource) :
+        IStreamRequestHandler<StreamingRequest, Guid>
+    {
+        public IAsyncEnumerable<Guid> Handle(
+            StreamingRequest request,
+            CancellationToken cancellationToken) =>
+            Generate(resource.Id, cancellationToken);
+
+        private static async IAsyncEnumerable<Guid> Generate(
+            Guid id,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            yield return id;
+            await Task.Yield();
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return id;
+        }
+    }
+
+    private sealed class ScopedStreamingBehavior(StreamingResource resource) :
+        IFluxStreamBehavior<StreamingRequest, Guid>
+    {
+        public static ConcurrentQueue<Guid> ResourceIds { get; } = new();
+
+        public IAsyncEnumerable<Guid> Handle(
+            StreamingRequest request,
+            FluxContext context,
+            FluxStreamNext<Guid> next,
+            CancellationToken cancellationToken)
+        {
+            ResourceIds.Enqueue(resource.Id);
+            return next(cancellationToken);
+        }
+    }
+
+    private sealed class ScannedStreamingHandler : IStreamRequestHandler<ScannedStreamingRequest, int>
+    {
+        public IAsyncEnumerable<int> Handle(
+            ScannedStreamingRequest request,
+            CancellationToken cancellationToken) =>
+            Generate(cancellationToken);
+
+        private static async IAsyncEnumerable<int> Generate(
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            await Task.Yield();
+            yield return 24;
+        }
     }
 
     private sealed class FactoryScopedResource

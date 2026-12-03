@@ -60,6 +60,23 @@ public interface ISender
         IQuery<TResult> query,
         CancellationToken cancellationToken = default,
         FluxContext? context = null);
+
+    /// <summary>
+    /// Starts a lazy stream request. Each enumeration invokes the handler again.
+    /// </summary>
+    /// <typeparam name="TItem">The stream item type.</typeparam>
+    /// <param name="request">The streaming request.</param>
+    /// <param name="cancellationToken">The dispatch cancellation token.</param>
+    /// <param name="context">Optional immutable dispatch context.</param>
+    /// <returns>A lazily enumerated stream.</returns>
+    /// <exception cref="NotSupportedException">
+    /// The sender implementation does not support streaming requests.
+    /// </exception>
+    IAsyncEnumerable<TItem> StreamAsync<TItem>(
+        IStreamRequest<TItem> request,
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null) =>
+        throw new NotSupportedException("This sender implementation does not support stream requests.");
 }
 
 /// <summary>

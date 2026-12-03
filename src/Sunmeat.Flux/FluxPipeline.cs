@@ -159,6 +159,31 @@ internal sealed class RetryBehavior<TMessage, TResult>(
     }
 }
 
+internal interface IStreamBehaviorRegistration
+{
+    IFluxStreamBehavior<TRequest, TItem>? Create<TRequest, TItem>()
+        where TRequest : IStreamRequest<TItem>;
+}
+
+internal sealed class InstanceStreamBehaviorRegistration(IFluxStreamBehavior behavior) :
+    IStreamBehaviorRegistration
+{
+    public IFluxStreamBehavior<TRequest, TItem>? Create<TRequest, TItem>()
+        where TRequest : IStreamRequest<TItem> =>
+        behavior is IFluxStreamBehavior<TRequest, TItem> typed ? typed : null;
+}
+
+internal sealed class ClosedStreamBehaviorRegistration<TRequest, TItem>(
+    IFluxStreamBehavior<TRequest, TItem> behavior) : IStreamBehaviorRegistration
+    where TRequest : IStreamRequest<TItem>
+{
+    public IFluxStreamBehavior<TRequestedRequest, TRequestedItem>? Create<TRequestedRequest, TRequestedItem>()
+        where TRequestedRequest : IStreamRequest<TRequestedItem> =>
+        typeof(TRequest) == typeof(TRequestedRequest) && typeof(TItem) == typeof(TRequestedItem)
+            ? (IFluxStreamBehavior<TRequestedRequest, TRequestedItem>)(object)behavior
+            : null;
+}
+
 internal static class FluxDispatchScope
 {
     private static readonly AsyncLocal<DispatchScopeState?> CurrentState = new();

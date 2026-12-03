@@ -1,11 +1,167 @@
 using System.Threading;
 using System.Threading.Tasks;
+using System.Runtime.CompilerServices;
 using Xunit;
 
 namespace Sunmeat.Flux.Tests;
 
 public sealed class FluxTests
 {
+    [Fact]
+    public async Task StreamAsync_IsLazyAndInvokesHandlerAgainForEachEnumeration()
+    {
+        var invocations = 0;
+        var flux = Flux.Create()
+            .HandleStream<NumberStreamRequest, int>((_, _) =>
+            {
+                invocations++;
+                return Generate();
+            })
+            .Build();
+
+        var stream = flux.StreamAsync(new NumberStreamRequest());
+        Assert.Equal(0, invocations);
+
+        var firstPass = new List<int>();
+        await foreach (var item in stream)
+        {
+            firstPass.Add(item);
+            break;
+        }
+
+        var secondPass = new List<int>();
+        await foreach (var item in stream)
+        {
+            secondPass.Add(item);
+        }
+
+        Assert.Equal(new[] { 1 }, firstPass);
+        Assert.Equal(new[] { 1, 2 }, secondPass);
+        Assert.Equal(2, invocations);
+    }
+
+    [Fact]
+    public async Task StreamAsync_DisposesEnumeratorWhenEnumerationBreaks()
+    {
+        var disposed = false;
+        var flux = Flux.Create()
+            .HandleStream<NumberStreamRequest, int>((_, _) => GenerateUntilCanceled(
+                () => disposed = true))
+            .Build();
+
+        await foreach (var _ in flux.StreamAsync(new NumberStreamRequest()))
+        {
+            break;
+        }
+
+        Assert.True(disposed);
+    }
+
+    [Fact]
+    public async Task StreamAsync_PropagatesEnumerationCancellationAndDisposesEnumerator()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var disposed = false;
+        var flux = Flux.Create()
+            .HandleStream<NumberStreamRequest, int>((_, _) => GenerateUntilCanceled(
+                () => disposed = true))
+            .Build();
+        await using var enumerator = flux.StreamAsync(new NumberStreamRequest())
+            .GetAsyncEnumerator(cancellation.Token);
+
+        Assert.True(await enumerator.MoveNextAsync());
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            async () => await enumerator.MoveNextAsync());
+
+        Assert.True(disposed);
+    }
+
+    [Fact]
+    public async Task StreamAsync_PropagatesExceptionsRaisedDuringEnumeration()
+    {
+        var flux = Flux.Create()
+            .HandleStream<NumberStreamRequest, int>((_, _) => GenerateThenFail())
+            .Build();
+        var items = new List<int>();
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        {
+            await foreach (var item in flux.StreamAsync(new NumberStreamRequest()))
+            {
+                items.Add(item);
+            }
+        });
+
+        Assert.Equal("stream failed", exception.Message);
+        Assert.Equal(new[] { 1 }, items);
+    }
+
+    [Fact]
+    public async Task RegisterStream_SupportsHandlerTypesInstancesAndFactoriesPerEnumeration()
+    {
+        ClassStreamHandler.Calls = 0;
+        var typeRegisteredFlux = Flux.Create()
+            .RegisterStream<ClassStreamRequest, int, ClassStreamHandler>()
+            .Build();
+        await foreach (var _ in typeRegisteredFlux.StreamAsync(new ClassStreamRequest()))
+        {
+        }
+
+        Assert.Equal(1, ClassStreamHandler.Calls);
+
+        var instanceCalls = 0;
+        var instanceRegisteredFlux = Flux.Create()
+            .RegisterStream<InstanceStreamRequest, int>(new InstanceStreamHandler(() => instanceCalls++))
+            .Build();
+        await Consume(instanceRegisteredFlux.StreamAsync(new InstanceStreamRequest()));
+        await Consume(instanceRegisteredFlux.StreamAsync(new InstanceStreamRequest()));
+        Assert.Equal(2, instanceCalls);
+
+        var factoryCalls = 0;
+        var factoryRegisteredFlux = Flux.Create()
+            .RegisterStream<FactoryStreamRequest, int>(() =>
+            {
+                factoryCalls++;
+                return new FactoryStreamHandler();
+            })
+            .Build();
+        await Consume(factoryRegisteredFlux.StreamAsync(new FactoryStreamRequest()));
+        await Consume(factoryRegisteredFlux.StreamAsync(new FactoryStreamRequest()));
+        Assert.Equal(2, factoryCalls);
+    }
+
+    [Fact]
+    public async Task StreamAsync_ThrowsStructuredExceptionWhenHandlerIsMissing()
+    {
+        var flux = Flux.Create().Build();
+
+        var exception = await Assert.ThrowsAsync<MissingHandlerException>(async () =>
+        {
+            await foreach (var _ in flux.StreamAsync(new NumberStreamRequest()))
+            {
+            }
+        });
+
+        Assert.Equal(typeof(NumberStreamRequest), exception.MessageType);
+        Assert.Equal(typeof(int), exception.ResponseType);
+        Assert.Equal(HandlerKind.Stream, exception.HandlerKind);
+    }
+
+    [Fact]
+    public void Builder_ThrowsStructuredExceptionForDuplicateStreamHandler()
+    {
+        var builder = Flux.Create()
+            .HandleStream<NumberStreamRequest, int>((_, _) => Generate());
+
+        var exception = Assert.Throws<DuplicateHandlerException>(
+            () => builder.HandleStream<NumberStreamRequest, int>((_, _) => Generate()));
+
+        Assert.Equal(typeof(NumberStreamRequest), exception.MessageType);
+        Assert.Equal(HandlerKind.Stream, exception.HandlerKind);
+    }
+
     [Fact]
     public async Task SendAsync_HandlesRecordCommandWithResult()
     {
@@ -379,6 +535,14 @@ public sealed class FluxTests
 
     private sealed record NullableQuery : IQuery<string?>;
 
+    private sealed record NumberStreamRequest : IStreamRequest<int>;
+
+    private sealed record ClassStreamRequest : IStreamRequest<int>;
+
+    private sealed record InstanceStreamRequest : IStreamRequest<int>;
+
+    private sealed record FactoryStreamRequest : IStreamRequest<int>;
+
     private sealed record SampleEvent : IEvent;
 
     private sealed class MultiContractMessage : IRequest<int>, IRequest<string>;
@@ -429,5 +593,82 @@ public sealed class FluxTests
             increment();
             return ValueTask.CompletedTask;
         }
+    }
+
+    private sealed class ClassStreamHandler : IStreamRequestHandler<ClassStreamRequest, int>
+    {
+        public static int Calls;
+
+        public IAsyncEnumerable<int> Handle(
+            ClassStreamRequest request,
+            CancellationToken cancellationToken) =>
+            Emit(() => Interlocked.Increment(ref Calls), cancellationToken);
+    }
+
+    private sealed class InstanceStreamHandler(Action onHandle) :
+        IStreamRequestHandler<InstanceStreamRequest, int>
+    {
+        public IAsyncEnumerable<int> Handle(
+            InstanceStreamRequest request,
+            CancellationToken cancellationToken) =>
+            Emit(onHandle, cancellationToken);
+    }
+
+    private sealed class FactoryStreamHandler : IStreamRequestHandler<FactoryStreamRequest, int>
+    {
+        public IAsyncEnumerable<int> Handle(
+            FactoryStreamRequest request,
+            CancellationToken cancellationToken) =>
+            Emit(static () => { }, cancellationToken);
+    }
+
+    private static async Task Consume<TItem>(IAsyncEnumerable<TItem> stream)
+    {
+        await foreach (var _ in stream)
+        {
+        }
+    }
+
+    private static async IAsyncEnumerable<int> Emit(
+        Action onHandle,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        onHandle();
+        cancellationToken.ThrowIfCancellationRequested();
+        yield return 1;
+        await Task.Yield();
+    }
+
+    private static async IAsyncEnumerable<int> Generate(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        yield return 1;
+        await Task.Yield();
+        cancellationToken.ThrowIfCancellationRequested();
+        yield return 2;
+    }
+
+    private static async IAsyncEnumerable<int> GenerateUntilCanceled(
+        Action onDispose,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            yield return 1;
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+        }
+        finally
+        {
+            onDispose();
+        }
+    }
+
+    private static async IAsyncEnumerable<int> GenerateThenFail(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        yield return 1;
+        await Task.Yield();
+        throw new InvalidOperationException("stream failed");
     }
 }

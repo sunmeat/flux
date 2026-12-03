@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -7,6 +8,84 @@ namespace Sunmeat.Flux.Tests;
 
 public sealed class PipelineTests
 {
+    [Fact]
+    public async Task StreamBehavior_RunsAroundLazyEnumerationInRegistrationOrder()
+    {
+        var calls = new List<string>();
+        var flux = Flux.Create()
+            .UseStream(new StreamTraceBehavior(calls, "global"))
+            .UseStream<NumberStreamRequest, int>(new StreamTraceBehavior(calls, "message"))
+            .HandleStream<NumberStreamRequest, int>((_, _) => GenerateStream(calls))
+            .Build();
+        var stream = flux.StreamAsync(new NumberStreamRequest());
+
+        Assert.Empty(calls);
+        var items = new List<int>();
+        await foreach (var item in stream)
+        {
+            items.Add(item);
+        }
+
+        Assert.Equal(new[] { 1, 2 }, items);
+        Assert.Equal(
+            new[]
+            {
+                "global:before",
+                "message:before",
+                "handler",
+                "message:after",
+                "global:after"
+            },
+            calls);
+    }
+
+    [Fact]
+    public async Task StreamBehavior_CanShortCircuitHandler()
+    {
+        var handlerCalled = false;
+        var flux = Flux.Create()
+            .UseStream<NumberStreamRequest, int>(new ShortStreamBehavior())
+            .HandleStream<NumberStreamRequest, int>((_, _) =>
+            {
+                handlerCalled = true;
+                return GenerateStream([]);
+            })
+            .Build();
+        var items = new List<int>();
+
+        await foreach (var item in flux.StreamAsync(new NumberStreamRequest()))
+        {
+            items.Add(item);
+        }
+
+        Assert.Equal(new[] { 0 }, items);
+        Assert.False(handlerCalled);
+    }
+
+    [Fact]
+    public async Task StreamAsync_TranslatesCooperativeTimeout()
+    {
+        var receivedToken = CancellationToken.None;
+        var flux = Flux.Create()
+            .WithTimeout(TimeSpan.FromMilliseconds(25))
+            .HandleStream<NumberStreamRequest, int>((_, cancellationToken) =>
+            {
+                receivedToken = cancellationToken;
+                return WaitForCancellation(cancellationToken);
+            })
+            .Build();
+
+        var exception = await Assert.ThrowsAsync<FluxTimeoutException>(async () =>
+        {
+            await foreach (var _ in flux.StreamAsync(new NumberStreamRequest()))
+            {
+            }
+        });
+
+        Assert.Equal(typeof(NumberStreamRequest), exception.MessageType);
+        Assert.True(receivedToken.CanBeCanceled);
+    }
+
     [Fact]
     public async Task Use_ComposesGlobalAndPerMessageBehaviorsInRegistrationOrder()
     {
@@ -380,6 +459,70 @@ public sealed class PipelineTests
     private sealed record OuterCommand : ICommand<int>;
 
     private sealed record InnerQuery(Guid ParentMessageId) : IQuery<int>;
+
+    private sealed record NumberStreamRequest : IStreamRequest<int>;
+
+    private sealed class StreamTraceBehavior(List<string> calls, string name) :
+        IFluxStreamBehavior<NumberStreamRequest, int>
+    {
+        public IAsyncEnumerable<int> Handle(
+            NumberStreamRequest request,
+            FluxContext context,
+            FluxStreamNext<int> next,
+            CancellationToken cancellationToken) =>
+            Trace(next, cancellationToken);
+
+        private async IAsyncEnumerable<int> Trace(
+            FluxStreamNext<int> next,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            calls.Add($"{name}:before");
+            await foreach (var item in next(cancellationToken)
+                .WithCancellation(cancellationToken)
+                .ConfigureAwait(false))
+            {
+                yield return item;
+            }
+
+            calls.Add($"{name}:after");
+        }
+    }
+
+    private sealed class ShortStreamBehavior : IFluxStreamBehavior<NumberStreamRequest, int>
+    {
+        public IAsyncEnumerable<int> Handle(
+            NumberStreamRequest request,
+            FluxContext context,
+            FluxStreamNext<int> next,
+            CancellationToken cancellationToken) =>
+            YieldZero(cancellationToken);
+
+        private static async IAsyncEnumerable<int> YieldZero(
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            yield return 0;
+            await Task.CompletedTask;
+        }
+    }
+
+    private static async IAsyncEnumerable<int> GenerateStream(
+        List<string> calls,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        calls.Add("handler");
+        yield return 1;
+        await Task.Yield();
+        cancellationToken.ThrowIfCancellationRequested();
+        yield return 2;
+    }
+
+    private static async IAsyncEnumerable<int> WaitForCancellation(
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        yield return 1;
+        await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+    }
 
     private sealed class GlobalTraceBehavior(List<string> calls) : IFluxBehavior<PipelineCommand, int>
     {

@@ -57,6 +57,23 @@ public interface IQueryHandler<in TQuery, TResult> : IRequestHandler<TQuery, TRe
 }
 
 /// <summary>
+/// Handles a streaming request.
+/// </summary>
+/// <typeparam name="TRequest">The streaming request type.</typeparam>
+/// <typeparam name="TItem">The stream item type.</typeparam>
+public interface IStreamRequestHandler<in TRequest, TItem>
+    where TRequest : IStreamRequest<TItem>
+{
+    /// <summary>
+    /// Handles the request and returns a lazily enumerated stream.
+    /// </summary>
+    /// <param name="request">The request to handle.</param>
+    /// <param name="cancellationToken">The token to observe while producing items.</param>
+    /// <returns>The stream of items.</returns>
+    IAsyncEnumerable<TItem> Handle(TRequest request, CancellationToken cancellationToken);
+}
+
+/// <summary>
 /// Handles a notification.
 /// </summary>
 /// <typeparam name="TNotification">The notification type.</typeparam>

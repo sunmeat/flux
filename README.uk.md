@@ -51,6 +51,12 @@ public sealed record ChangeName(string Name) : ICommand;
 
 Обробники можуть бути синхронними або повертати `ValueTask<TResult>`/`ValueTask`. Наявний обробник реєструється через `Register<TRequest, TResult>(handler)`, тип — через `Register<TRequest, TResult, THandler>()`, фабрика — через `Register<TRequest, TResult>(() => handler)`. Типи обробників і фабрики створюють обробник для кожного виклику; екземпляри повторно використовуються. Ядро не залежить від DI.
 
+## Потокові запити
+
+Реалізуйте `IStreamRequest<TItem>` і зареєструйте `IStreamRequestHandler<TRequest, TItem>` через `RegisterStream` або делегат через `HandleStream`. `ISender.StreamAsync` повертає lazy `IAsyncEnumerable<TItem>`: обробник не запускається, а результати не буферизуються до початку enumeration. Кожне повторне перерахування є новою диспетчеризацією й повторно викликає обробник. Токен із `StreamAsync` і токен enumeration (`GetAsyncEnumerator`/`WithCancellation`) передаються обробнику. Звільняйте enumerator (зокрема виходом із `await foreach` через `break`), щоб своєчасно звільнити ресурси.
+
+Streaming middleware реалізує `IFluxStreamBehavior<TRequest, TItem>` і реєструється через `UseStream`; глобальні поведінки виконуються перед поведінками повідомлення у порядку реєстрації. Поведінка може трансформувати елементи, виконувати дії до/після enumeration або повернути альтернативний stream без виклику `next`. Пакет DI зберігає scope кожного перерахування до завершення, скасування, помилки або звільнення enumerator.
+
 ## Microsoft.Extensions.DependencyInjection
 
 Установіть `Sunmeat.Flux.DependencyInjection`, щоб необов'язково підключити Microsoft DI; ядро залишається придатним до використання без нього.
@@ -68,7 +74,7 @@ var sender = serviceProvider.GetRequiredService<ISender>();
 var greeting = await sender.QueryAsync<string>(new GetGreeting("Flux"));
 ```
 
-`AddFlux` реєструє singleton-диспетчер, який зберігає лише `IServiceScopeFactory`, а не root provider. Для кожної диспетчеризації запиту створюється async DI scope, спільний для поведінок і обробника; кожен виклик підписника події отримує окремий scope. Тому scoped-сервіси обмежені однією диспетчеризацією запиту чи обробником події, включно з конкурентними й вкладеними викликами. Transient і singleton дотримуються правил володіння та звільнення Microsoft DI. `RegisterHandler`, `RegisterCommandHandler`, `RegisterEventHandler` і `RegisterBehavior` підтримують фабрики з provider: scoped/transient-фабрики отримують provider scope виклику, singleton-фабрики дотримуються root lifetime контейнера. Поведінки виконуються в порядку реєстрації. Сканування вимкнене за замовчуванням; для знайдених типів стандартний lifetime — scoped. Публікація подій за замовчуванням послідовна fail-fast; bounded parallel створює окремий scope для кожного виклику підписника.
+`AddFlux` реєструє singleton-диспетчер, який зберігає лише `IServiceScopeFactory`, а не root provider. Для кожної диспетчеризації запиту створюється async DI scope, спільний для поведінок і обробника; кожен виклик підписника події отримує окремий scope. Потокові запити зберігають async scope до завершення enumeration або звільнення enumerator. Тому scoped-сервіси обмежені однією диспетчеризацією запиту, потоковим перерахуванням чи обробником події, включно з конкурентними й вкладеними викликами. Transient і singleton дотримуються правил володіння та звільнення Microsoft DI. `RegisterHandler`, `RegisterStreamHandler`, `RegisterCommandHandler`, `RegisterEventHandler`, `RegisterBehavior` і `RegisterStreamBehavior` підтримують фабрики з provider: scoped/transient-фабрики отримують provider scope виклику, singleton-фабрики дотримуються root lifetime контейнера. Поведінки виконуються в порядку реєстрації. Сканування вимкнене за замовчуванням; для знайдених типів стандартний lifetime — scoped. Публікація подій за замовчуванням послідовна fail-fast; bounded parallel створює окремий scope для кожного виклику підписника.
 
 ## Application pipeline
 

@@ -18,14 +18,17 @@ public static class Flux
 }
 
 /// <summary>
-/// Configures request and event handlers before building an immutable Flux instance.
+/// Configures request, stream, and event handlers before building an immutable Flux instance.
 /// </summary>
 public sealed class FluxBuilder
 {
     private readonly Dictionary<Type, IRequestInvoker> _requestHandlers = new();
+    private readonly Dictionary<Type, IStreamInvoker> _streamHandlers = new();
     private readonly Dictionary<Type, List<IEventInvoker>> _eventHandlers = new();
     private readonly List<IBehaviorRegistration> _globalBehaviors = new();
     private readonly Dictionary<Type, List<IBehaviorRegistration>> _messageBehaviors = new();
+    private readonly List<IStreamBehaviorRegistration> _globalStreamBehaviors = new();
+    private readonly Dictionary<Type, List<IStreamBehaviorRegistration>> _streamMessageBehaviors = new();
     private EventPublicationOptions _eventPublicationOptions;
     private FluxRuntimeOptions _runtimeOptions;
     private FluxRetryOptions? _retryOptions;
@@ -126,6 +129,50 @@ public sealed class FluxBuilder
         Use<TMessage, TResult>(new TBehavior());
 
     /// <summary>
+    /// Registers a global streaming behavior instance for stream request/item pairs it implements.
+    /// </summary>
+    public FluxBuilder UseStream<TBehavior>(TBehavior behavior)
+        where TBehavior : IFluxStreamBehavior
+    {
+        ArgumentNullException.ThrowIfNull(behavior);
+        _globalStreamBehaviors.Add(new InstanceStreamBehaviorRegistration(behavior));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a global streaming behavior type with a public parameterless constructor.
+    /// </summary>
+    public FluxBuilder UseStream<TBehavior>()
+        where TBehavior : IFluxStreamBehavior, new() =>
+        UseStream(new TBehavior());
+
+    /// <summary>
+    /// Registers a streaming behavior for one request/item pair.
+    /// </summary>
+    public FluxBuilder UseStream<TRequest, TItem>(
+        IFluxStreamBehavior<TRequest, TItem> behavior)
+        where TRequest : IStreamRequest<TItem>
+    {
+        ArgumentNullException.ThrowIfNull(behavior);
+        if (!_streamMessageBehaviors.TryGetValue(typeof(TRequest), out var behaviors))
+        {
+            behaviors = new List<IStreamBehaviorRegistration>();
+            _streamMessageBehaviors.Add(typeof(TRequest), behaviors);
+        }
+
+        behaviors.Add(new ClosedStreamBehaviorRegistration<TRequest, TItem>(behavior));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a streaming behavior type for one request/item pair.
+    /// </summary>
+    public FluxBuilder UseStream<TRequest, TItem, TBehavior>()
+        where TRequest : IStreamRequest<TItem>
+        where TBehavior : IFluxStreamBehavior<TRequest, TItem>, new() =>
+        UseStream<TRequest, TItem>(new TBehavior());
+
+    /// <summary>
     /// Registers a closed generic behavior type definition, such as <c>AuditBehavior&lt;,&gt;</c>,
     /// globally. It is closed and constructed once per request pipeline during <see cref="Build"/>.
     /// </summary>
@@ -187,6 +234,18 @@ public sealed class FluxBuilder
     {
         ArgumentNullException.ThrowIfNull(handler);
         AddRequest(new RequestInvoker<TRequest, TResult>(handler), GetHandlerKind<TRequest>());
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a lazy asynchronous stream handler.
+    /// </summary>
+    public FluxBuilder HandleStream<TRequest, TItem>(
+        Func<TRequest, CancellationToken, IAsyncEnumerable<TItem>> handler)
+        where TRequest : IStreamRequest<TItem>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddStream(new StreamInvoker<TRequest, TItem>(handler));
         return this;
     }
 
@@ -328,6 +387,52 @@ public sealed class FluxBuilder
 
             return handler.Handle(request, cancellationToken);
         }), GetHandlerKind<TRequest>());
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a streaming handler type. A new handler is constructed for each enumeration.
+    /// </summary>
+    public FluxBuilder RegisterStream<TRequest, TItem, THandler>()
+        where TRequest : IStreamRequest<TItem>
+        where THandler : IStreamRequestHandler<TRequest, TItem>, new()
+    {
+        AddStream(new StreamInvoker<TRequest, TItem>(
+            (request, cancellationToken) => new THandler().Handle(request, cancellationToken)));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers an existing streaming handler instance.
+    /// </summary>
+    public FluxBuilder RegisterStream<TRequest, TItem>(
+        IStreamRequestHandler<TRequest, TItem> handler)
+        where TRequest : IStreamRequest<TItem>
+    {
+        ArgumentNullException.ThrowIfNull(handler);
+        AddStream(new StreamInvoker<TRequest, TItem>(handler.Handle));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a streaming-handler factory. The factory is called for every enumeration.
+    /// </summary>
+    public FluxBuilder RegisterStream<TRequest, TItem>(
+        Func<IStreamRequestHandler<TRequest, TItem>> factory)
+        where TRequest : IStreamRequest<TItem>
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        AddStream(new StreamInvoker<TRequest, TItem>((request, cancellationToken) =>
+        {
+            var handler = factory();
+            if (handler is null)
+            {
+                throw NullFactoryResult(
+                    typeof(TRequest), typeof(IAsyncEnumerable<TItem>), typeof(IStreamRequestHandler<TRequest, TItem>));
+            }
+
+            return handler.Handle(request, cancellationToken);
+        }));
         return this;
     }
 
@@ -499,8 +604,19 @@ public sealed class FluxBuilder
         var messageBehaviors = _messageBehaviors.ToFrozenDictionary(
             pair => pair.Key,
             pair => pair.Value.ToArray());
+        var globalStreamBehaviors = _globalStreamBehaviors.ToArray();
+        var streams = new Dictionary<Type, IStreamInvoker>(_streamHandlers.Count);
+        foreach (var (messageType, handler) in _streamHandlers)
+        {
+            _streamMessageBehaviors.TryGetValue(messageType, out var registeredBehaviors);
+            streams.Add(messageType, handler.BindPipeline(
+                globalStreamBehaviors,
+                registeredBehaviors?.ToArray() ?? Array.Empty<IStreamBehaviorRegistration>(),
+                _runtimeOptions));
+        }
         return new FluxRuntime(
             requests,
+            streams.ToFrozenDictionary(),
             events,
             _eventPublicationOptions,
             _runtimeOptions,
@@ -515,6 +631,14 @@ public sealed class FluxBuilder
         if (!_requestHandlers.TryAdd(messageType, invoker))
         {
             throw new DuplicateHandlerException(messageType, kind);
+        }
+    }
+
+    private void AddStream(IStreamInvoker invoker)
+    {
+        if (!_streamHandlers.TryAdd(invoker.MessageType, invoker))
+        {
+            throw new DuplicateHandlerException(invoker.MessageType, HandlerKind.Stream);
         }
     }
 

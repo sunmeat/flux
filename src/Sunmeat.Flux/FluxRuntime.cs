@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -164,6 +165,169 @@ internal sealed class RequestInvoker<TRequest, TResult> : IRequestInvoker<TResul
     }
 }
 
+internal interface IStreamInvoker
+{
+    Type MessageType { get; }
+
+    Type ItemType { get; }
+
+    IStreamInvoker BindPipeline(
+        IStreamBehaviorRegistration[] globalBehaviors,
+        IStreamBehaviorRegistration[] messageBehaviors,
+        FluxRuntimeOptions options);
+}
+
+internal interface IStreamInvoker<TItem> : IStreamInvoker
+{
+    IAsyncEnumerable<TItem> Invoke(object request, FluxContext context, CancellationToken cancellationToken);
+}
+
+internal sealed class StreamInvoker<TRequest, TItem> : IStreamInvoker<TItem>
+    where TRequest : IStreamRequest<TItem>
+{
+    private readonly Func<TRequest, CancellationToken, IAsyncEnumerable<TItem>> _handler;
+    private readonly Func<TRequest, FluxContext, CancellationToken, IAsyncEnumerable<TItem>> _pipeline;
+    private readonly FluxRuntimeOptions _options;
+
+    internal StreamInvoker(
+        Func<TRequest, CancellationToken, IAsyncEnumerable<TItem>> handler,
+        Func<TRequest, FluxContext, CancellationToken, IAsyncEnumerable<TItem>>? pipeline = null,
+        FluxRuntimeOptions? options = null)
+    {
+        _handler = handler;
+        _pipeline = pipeline ?? ((request, _, cancellationToken) => handler(request, cancellationToken));
+        _options = options ?? new FluxRuntimeOptions();
+    }
+
+    public Type MessageType => typeof(TRequest);
+
+    public Type ItemType => typeof(TItem);
+
+    public IStreamInvoker BindPipeline(
+        IStreamBehaviorRegistration[] globalBehaviors,
+        IStreamBehaviorRegistration[] messageBehaviors,
+        FluxRuntimeOptions options)
+    {
+        var behaviors = new List<IFluxStreamBehavior<TRequest, TItem>>();
+        AddBehaviors(globalBehaviors, behaviors);
+        AddBehaviors(messageBehaviors, behaviors);
+
+        Func<TRequest, FluxContext, CancellationToken, IAsyncEnumerable<TItem>> pipeline =
+            (request, _, cancellationToken) => _handler(request, cancellationToken);
+        for (var index = behaviors.Count - 1; index >= 0; index--)
+        {
+            var behavior = behaviors[index];
+            var next = pipeline;
+            pipeline = (request, context, cancellationToken) =>
+                behavior.Handle(request, context, nextToken => next(request, context, nextToken), cancellationToken);
+        }
+
+        return new StreamInvoker<TRequest, TItem>(_handler, pipeline, options);
+    }
+
+    public IAsyncEnumerable<TItem> Invoke(
+        object request,
+        FluxContext context,
+        CancellationToken cancellationToken) =>
+        Enumerate((TRequest)request, context, cancellationToken);
+
+    private async IAsyncEnumerable<TItem> Enumerate(
+        TRequest request,
+        FluxContext context,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (context.DispatchDepth > _options.MaxDispatchDepth)
+        {
+            throw new FluxRecursionLimitException(_options.MaxDispatchDepth, context.DispatchDepth);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var callerCancellationToken = cancellationToken;
+        CancellationTokenSource? timeoutSource = null;
+        if (_options.Timeout is { } timeout)
+        {
+            timeoutSource = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutSource.CancelAfter(timeout);
+            cancellationToken = timeoutSource.Token;
+        }
+
+        using var dispatchScope = FluxDispatchScope.Enter(context, cancellationToken);
+        IAsyncEnumerator<TItem> enumerator;
+        try
+        {
+            var stream = _pipeline(request, context, cancellationToken)
+                ?? throw new InvalidHandlerRegistrationException(
+                    typeof(TRequest),
+                    typeof(IAsyncEnumerable<TItem>),
+                    null,
+                    null,
+                    "the streaming handler or behavior returned null.");
+            enumerator = stream.GetAsyncEnumerator(cancellationToken);
+        }
+        catch (OperationCanceledException) when (
+            timeoutSource is not null
+            && timeoutSource.IsCancellationRequested
+            && !callerCancellationToken.IsCancellationRequested)
+        {
+            timeoutSource.Dispose();
+            throw new FluxTimeoutException(typeof(TRequest), _options.Timeout!.Value);
+        }
+        catch
+        {
+            timeoutSource?.Dispose();
+            throw;
+        }
+
+        try
+        {
+            await using (enumerator.ConfigureAwait(false))
+            {
+                while (true)
+                {
+                    bool hasNext;
+                    try
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        hasNext = await enumerator.MoveNextAsync().ConfigureAwait(false);
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+                    catch (OperationCanceledException) when (
+                        timeoutSource is not null
+                        && timeoutSource.IsCancellationRequested
+                        && !callerCancellationToken.IsCancellationRequested)
+                    {
+                        throw new FluxTimeoutException(typeof(TRequest), _options.Timeout!.Value);
+                    }
+
+                    if (!hasNext)
+                    {
+                        break;
+                    }
+
+                    yield return enumerator.Current;
+                }
+            }
+        }
+        finally
+        {
+            timeoutSource?.Dispose();
+        }
+    }
+
+    private static void AddBehaviors(
+        IStreamBehaviorRegistration[] registrations,
+        List<IFluxStreamBehavior<TRequest, TItem>> behaviors)
+    {
+        foreach (var registration in registrations)
+        {
+            if (registration.Create<TRequest, TItem>() is { } behavior)
+            {
+                behaviors.Add(behavior);
+            }
+        }
+    }
+}
+
 internal interface IEventInvoker
 {
     Type MessageType { get; }
@@ -194,11 +358,13 @@ internal sealed class EventInvoker<TEvent> : IEventInvoker<TEvent>
 internal sealed class FluxRuntime : IFlux
 {
     private readonly FrozenDictionary<Type, IRequestInvoker> _requestHandlers;
+    private readonly FrozenDictionary<Type, IStreamInvoker> _streamHandlers;
     private readonly ConcurrentDictionary<Type, EventSubscriptionSet> _eventHandlers = new();
     private readonly EventPublicationOptions _eventPublicationOptions;
 
     internal FluxRuntime(
         FrozenDictionary<Type, IRequestInvoker> requestHandlers,
+        FrozenDictionary<Type, IStreamInvoker> streamHandlers,
         FrozenDictionary<Type, IEventInvoker[]> eventHandlers,
         EventPublicationOptions eventPublicationOptions,
         FluxRuntimeOptions runtimeOptions,
@@ -218,6 +384,7 @@ internal sealed class FluxRuntime : IFlux
         }
 
         _requestHandlers = boundHandlers.ToFrozenDictionary();
+        _streamHandlers = streamHandlers;
         _eventPublicationOptions = eventPublicationOptions;
         foreach (var (eventType, handlers) in eventHandlers)
         {
@@ -259,6 +426,15 @@ internal sealed class FluxRuntime : IFlux
         CancellationToken cancellationToken = default,
         FluxContext? context = null) =>
         SendRequest<TResult>(query, HandlerKind.Query, cancellationToken, context);
+
+    public IAsyncEnumerable<TItem> StreamAsync<TItem>(
+        IStreamRequest<TItem> request,
+        CancellationToken cancellationToken = default,
+        FluxContext? context = null)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return StreamRequest(request, cancellationToken, context);
+    }
 
     public IDisposable Subscribe<TEvent>(IEventHandler<TEvent> handler)
         where TEvent : IEvent
@@ -379,6 +555,105 @@ internal sealed class FluxRuntime : IFlux
         {
             linkedCancellation?.Dispose();
             throw;
+        }
+    }
+
+    private async IAsyncEnumerable<TItem> StreamRequest<TItem>(
+        IStreamRequest<TItem> request,
+        CancellationToken dispatchCancellationToken,
+        FluxContext? context,
+        [EnumeratorCancellation] CancellationToken enumerationCancellationToken = default)
+    {
+        var (linkedCancellation, cancellationToken) = LinkCancellationTokens(
+            FluxDispatchScope.CurrentCancellationToken,
+            dispatchCancellationToken,
+            enumerationCancellationToken);
+        using (linkedCancellation)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var messageType = request.GetType();
+            if (!_streamHandlers.TryGetValue(messageType, out var registered))
+            {
+                throw new MissingHandlerException(
+                    messageType,
+                    typeof(TItem),
+                    HandlerKind.Stream);
+            }
+
+            if (registered is not IStreamInvoker<TItem> invoker)
+            {
+                throw new InvalidHandlerRegistrationException(
+                    messageType,
+                    typeof(TItem),
+                    registered.ItemType,
+                    null,
+                    "the registered streaming handler item type does not match the requested item type.");
+            }
+
+            var dispatchContext = context
+                ?? FluxDispatchScope.CurrentContext?.CreateChild()
+                ?? FluxContext.Create();
+            await foreach (var item in invoker
+                .Invoke(request, dispatchContext, cancellationToken)
+                .WithCancellation(cancellationToken)
+                .ConfigureAwait(false))
+            {
+                yield return item;
+            }
+        }
+    }
+
+    private static (CancellationTokenSource? Source, CancellationToken Token) LinkCancellationTokens(
+        CancellationToken first,
+        CancellationToken second,
+        CancellationToken third)
+    {
+        var tokens = new CancellationToken[3];
+        var count = 0;
+        AddToken(first);
+        AddToken(second);
+        AddToken(third);
+
+        return count switch
+        {
+            0 => (null, CancellationToken.None),
+            1 => (null, tokens[0]),
+            2 => CreateLinkedPair(tokens[0], tokens[1]),
+            _ => CreateLinkedMany(tokens)
+        };
+
+        static (CancellationTokenSource Source, CancellationToken Token) CreateLinkedMany(
+            CancellationToken[] cancellationTokens)
+        {
+            var source = CancellationTokenSource.CreateLinkedTokenSource(cancellationTokens);
+            return (source, source.Token);
+        }
+
+        static (CancellationTokenSource Source, CancellationToken Token) CreateLinkedPair(
+            CancellationToken firstToken,
+            CancellationToken secondToken)
+        {
+            var source = CancellationTokenSource.CreateLinkedTokenSource(firstToken, secondToken);
+            return (source, source.Token);
+        }
+
+        void AddToken(CancellationToken token)
+        {
+            if (!token.CanBeCanceled)
+            {
+                return;
+            }
+
+            for (var index = 0; index < count; index++)
+            {
+                if (tokens[index] == token)
+                {
+                    return;
+                }
+            }
+
+            tokens[count++] = token;
         }
     }
 

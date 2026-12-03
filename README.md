@@ -51,6 +51,12 @@ public sealed record ChangeName(string Name) : ICommand;
 
 Handlers can be synchronous or return `ValueTask<TResult>`/`ValueTask`. Register an existing handler instance with `Register<TRequest, TResult>(handler)`, a handler type with `Register<TRequest, TResult, THandler>()`, or a factory with `Register<TRequest, TResult>(() => handler)`. Handler types and factories create a handler per dispatch; instances are reused. The core package has no DI dependency.
 
+## Streaming requests
+
+Implement `IStreamRequest<TItem>` and register an `IStreamRequestHandler<TRequest, TItem>` with `RegisterStream` or a delegate with `HandleStream`. `ISender.StreamAsync` returns a lazy `IAsyncEnumerable<TItem>`; no handler is invoked and no items are buffered until enumeration begins. Every enumeration is a new dispatch and invokes the handler again. Cancellation supplied to `StreamAsync` and to enumeration (`GetAsyncEnumerator`/`WithCancellation`) is propagated to the handler. Dispose the enumerator (including by breaking from `await foreach`) to release resources promptly.
+
+Streaming middleware implements `IFluxStreamBehavior<TRequest, TItem>` and is registered with `UseStream`; global behaviors run before per-message behaviors, in registration order. A behavior can transform items, perform work before/after enumeration, or return an alternate stream without calling `next`. The DI package keeps the per-enumeration scope alive until enumeration completes, is canceled, fails, or the enumerator is disposed.
+
 ## Microsoft.Extensions.DependencyInjection
 
 Install `Sunmeat.Flux.DependencyInjection` to opt in to Microsoft DI; the core package remains usable without it.
@@ -68,7 +74,7 @@ var sender = serviceProvider.GetRequiredService<ISender>();
 var greeting = await sender.QueryAsync<string>(new GetGreeting("Flux"));
 ```
 
-`AddFlux` registers a singleton dispatcher that retains only `IServiceScopeFactory`, never the root provider. Each request dispatch creates an async DI scope shared by its behaviors and handler; each event-subscriber invocation gets its own scope. Scoped services are therefore scoped to one request dispatch or event handler, including concurrent and nested dispatches. Transient and singleton lifetimes follow Microsoft DI ownership and disposal rules. `RegisterHandler`, `RegisterCommandHandler`, `RegisterEventHandler`, and `RegisterBehavior` support provider-aware factories; scoped/transient factories receive the invocation scope provider, while singleton factories follow the container's root-lifetime rules. Behaviors execute in registration order. Assembly scanning is opt-in and scanned types default to scoped lifetime. Event publication remains sequential fail-fast by default; bounded parallel publication creates an independent scope per subscriber invocation.
+`AddFlux` registers a singleton dispatcher that retains only `IServiceScopeFactory`, never the root provider. Each request dispatch creates an async DI scope shared by its behaviors and handler; each event-subscriber invocation gets its own scope. Streaming requests keep their async scope alive until enumeration ends or the enumerator is disposed. Scoped services are therefore scoped to one request dispatch, stream enumeration, or event handler, including concurrent and nested dispatches. Transient and singleton lifetimes follow Microsoft DI ownership and disposal rules. `RegisterHandler`, `RegisterStreamHandler`, `RegisterCommandHandler`, `RegisterEventHandler`, `RegisterBehavior`, and `RegisterStreamBehavior` support provider-aware factories; scoped/transient factories receive the invocation scope provider, while singleton factories follow the container's root-lifetime rules. Behaviors execute in registration order. Assembly scanning is opt-in and scanned types default to scoped lifetime. Event publication remains sequential fail-fast by default; bounded parallel publication creates an independent scope per subscriber invocation.
 
 ## Application pipeline
 

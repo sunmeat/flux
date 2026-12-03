@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Sunmeat.Flux.DependencyInjection;
@@ -11,6 +12,7 @@ public sealed class FluxOptions
     private readonly List<IFluxRegistration> _registrations = [];
     private readonly List<IOpenBehaviorRegistration> _openBehaviors = [];
     private readonly List<object> _behaviorRegistrationOrder = [];
+    private readonly List<IFluxStreamRegistration> _streamBehaviorRegistrationOrder = [];
     private readonly HashSet<Assembly> _scannedAssemblies = [];
 
     /// <summary>
@@ -41,6 +43,32 @@ public sealed class FluxOptions
     {
         ArgumentNullException.ThrowIfNull(factory);
         Add(new RequestHandlerFactoryRegistration<TRequest, TResult>(factory, lifetime));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a streaming request handler type.
+    /// Its DI scope remains alive until the stream enumeration ends or is disposed.
+    /// </summary>
+    public FluxOptions RegisterStreamHandler<TRequest, TItem, THandler>(
+        ServiceLifetime lifetime = ServiceLifetime.Scoped)
+        where TRequest : IStreamRequest<TItem>
+        where THandler : class, IStreamRequestHandler<TRequest, TItem>
+    {
+        Add(new StreamHandlerRegistration<TRequest, TItem, THandler>(lifetime));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a streaming request handler factory. The factory receives the stream's DI scope provider.
+    /// </summary>
+    public FluxOptions RegisterStreamHandler<TRequest, TItem>(
+        Func<IServiceProvider, IStreamRequestHandler<TRequest, TItem>> factory,
+        ServiceLifetime lifetime = ServiceLifetime.Scoped)
+        where TRequest : IStreamRequest<TItem>
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        Add(new StreamHandlerFactoryRegistration<TRequest, TItem>(factory, lifetime));
         return this;
     }
 
@@ -115,6 +143,31 @@ public sealed class FluxOptions
     {
         ArgumentNullException.ThrowIfNull(factory);
         AddBehavior(new BehaviorFactoryRegistration<TMessage, TResult>(factory, lifetime));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a streaming pipeline behavior type.
+    /// </summary>
+    public FluxOptions RegisterStreamBehavior<TRequest, TItem, TBehavior>(
+        ServiceLifetime lifetime = ServiceLifetime.Scoped)
+        where TRequest : IStreamRequest<TItem>
+        where TBehavior : class, IFluxStreamBehavior<TRequest, TItem>
+    {
+        AddStreamBehavior(new StreamBehaviorRegistration<TRequest, TItem, TBehavior>(lifetime));
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a streaming pipeline behavior factory.
+    /// </summary>
+    public FluxOptions RegisterStreamBehavior<TRequest, TItem>(
+        Func<IServiceProvider, IFluxStreamBehavior<TRequest, TItem>> factory,
+        ServiceLifetime lifetime = ServiceLifetime.Scoped)
+        where TRequest : IStreamRequest<TItem>
+    {
+        ArgumentNullException.ThrowIfNull(factory);
+        AddStreamBehavior(new StreamBehaviorFactoryRegistration<TRequest, TItem>(factory, lifetime));
         return this;
     }
 
@@ -195,6 +248,14 @@ public sealed class FluxOptions
                             arguments[1],
                             implementationType));
                     }
+                    else if (definition == typeof(IStreamRequestHandler<,>))
+                    {
+                        Add(CreateClosed(
+                            typeof(StreamHandlerRegistration<,,>),
+                            arguments[0],
+                            arguments[1],
+                            implementationType));
+                    }
                     else if (definition == typeof(ICommandHandler<>))
                     {
                         Add(CreateClosed(
@@ -228,6 +289,15 @@ public sealed class FluxOptions
                                 implementationType));
                         }
                     }
+                    else if (definition == typeof(IFluxStreamBehavior<,>)
+                        && !implementationType.ContainsGenericParameters)
+                    {
+                        AddStreamBehavior(CreateClosed(
+                            typeof(StreamBehaviorRegistration<,,>),
+                            arguments[0],
+                            arguments[1],
+                            implementationType));
+                    }
                 }
             }
         }
@@ -251,7 +321,9 @@ public sealed class FluxOptions
     internal void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner)
     {
         var requestTypes = _registrations
-            .Where(registration => registration.RequestType is not null && registration.ResponseType is not null)
+            .Where(registration => registration is not IFluxStreamRegistration
+                && registration.RequestType is not null
+                && registration.ResponseType is not null)
             .Select(registration => (
                 MessageType: registration.RequestType!,
                 ResponseType: registration.ResponseType!))
@@ -270,10 +342,45 @@ public sealed class FluxOptions
             scopeRegistration.Apply(builder);
         }
 
+        var streamRequestTypes = _registrations
+            .OfType<IFluxStreamRegistration>()
+            .Where(registration => registration.RequestType is not null && registration.ResponseType is not null)
+            .Select(registration => (
+                MessageType: registration.RequestType!,
+                ItemType: registration.ResponseType!))
+            .Distinct()
+            .ToArray();
+
+        foreach (var (messageType, itemType) in streamRequestTypes)
+        {
+            var scopeRegistrationType = typeof(DispatchStreamScopeRegistration<,>).MakeGenericType(
+                messageType,
+                itemType);
+            var scopeRegistration = (IDispatchStreamScopeRegistration)(Activator.CreateInstance(
+                scopeRegistrationType,
+                scopeFactory,
+                scopeOwner) ?? throw new InvalidOperationException(
+                    $"Could not create stream dispatch scope registration for '{messageType}'."));
+            scopeRegistration.Apply(builder);
+        }
+
         foreach (var registration in _registrations.Where(registration =>
-            registration is not IFluxBehaviorRegistration))
+            registration is not IFluxBehaviorRegistration
+            && registration is not IFluxStreamBehaviorRegistration
+            && registration is not IFluxStreamRegistration))
         {
             registration.Apply(builder, scopeFactory, scopeOwner);
+        }
+
+        foreach (var registration in _registrations.OfType<IFluxStreamRegistration>()
+            .Where(registration => registration is not IFluxStreamBehaviorRegistration))
+        {
+            registration.ApplyStream(builder, scopeFactory, scopeOwner);
+        }
+
+        foreach (var registration in _streamBehaviorRegistrationOrder)
+        {
+            registration.ApplyStream(builder, scopeFactory, scopeOwner);
         }
 
         foreach (var registration in _behaviorRegistrationOrder)
@@ -298,6 +405,18 @@ public sealed class FluxOptions
     {
         _registrations.Add(registration);
         _behaviorRegistrationOrder.Add(registration);
+    }
+
+    private void AddStreamBehavior(IFluxRegistration registration)
+    {
+        _registrations.Add(registration);
+        if (registration is not IFluxStreamRegistration streamRegistration
+            || registration is not IFluxStreamBehaviorRegistration)
+        {
+            throw new InvalidOperationException("The streaming behavior registration has an invalid type.");
+        }
+
+        _streamBehaviorRegistrationOrder.Add(streamRegistration);
     }
 
     private static bool IsFluxBehaviorDefinition(Type interfaceType) =>
@@ -356,6 +475,15 @@ internal interface IFluxRegistration
 }
 
 internal interface IFluxBehaviorRegistration : IFluxRegistration
+{
+}
+
+internal interface IFluxStreamRegistration : IFluxRegistration
+{
+    void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner);
+}
+
+internal interface IFluxStreamBehaviorRegistration : IFluxStreamRegistration
 {
 }
 
@@ -440,6 +568,55 @@ internal sealed class RequestHandlerFactoryRegistration<TRequest, TResult>(
                 .GetRequiredKeyedService<IRequestHandler<TRequest, TResult>>(ServiceKey);
             return await handler.Handle(request, cancellationToken).ConfigureAwait(false);
         });
+}
+
+internal sealed class StreamHandlerRegistration<TRequest, TItem, THandler>(ServiceLifetime lifetime) :
+    FluxRegistration<IStreamRequestHandler<TRequest, TItem>>(lifetime),
+    IFluxStreamRegistration
+    where TRequest : IStreamRequest<TItem>
+    where THandler : class, IStreamRequestHandler<TRequest, TItem>
+{
+    public StreamHandlerRegistration() : this(ServiceLifetime.Scoped)
+    {
+    }
+
+    public override Type? RequestType => typeof(TRequest);
+
+    public override Type? ResponseType => typeof(TItem);
+
+    public override void RegisterService(IServiceCollection services) =>
+        AddImplementation(services, typeof(THandler));
+
+    public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
+        throw new InvalidOperationException("Streaming registrations must be applied to a streaming pipeline.");
+
+    public void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
+        builder.HandleStream<TRequest, TItem>((request, cancellationToken) =>
+            FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
+                .GetRequiredKeyedService<IStreamRequestHandler<TRequest, TItem>>(ServiceKey)
+                .Handle(request, cancellationToken));
+}
+
+internal sealed class StreamHandlerFactoryRegistration<TRequest, TItem>(
+    Func<IServiceProvider, IStreamRequestHandler<TRequest, TItem>> factory,
+    ServiceLifetime lifetime) : FluxRegistration<IStreamRequestHandler<TRequest, TItem>>(lifetime),
+    IFluxStreamRegistration
+    where TRequest : IStreamRequest<TItem>
+{
+    public override Type? RequestType => typeof(TRequest);
+
+    public override Type? ResponseType => typeof(TItem);
+
+    public override void RegisterService(IServiceCollection services) => AddFactory(services, factory);
+
+    public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
+        throw new InvalidOperationException("Streaming registrations must be applied to a streaming pipeline.");
+
+    public void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
+        builder.HandleStream<TRequest, TItem>((request, cancellationToken) =>
+            FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
+                .GetRequiredKeyedService<IStreamRequestHandler<TRequest, TItem>>(ServiceKey)
+                .Handle(request, cancellationToken));
 }
 
 internal sealed class CommandHandlerRegistration<TCommand, THandler>(ServiceLifetime lifetime) :
@@ -552,6 +729,42 @@ internal sealed class BehaviorFactoryRegistration<TMessage, TResult>(
         builder.Use<TMessage, TResult>(new ScopedBehavior<TMessage, TResult>(ServiceKey, scopeOwner));
 }
 
+internal sealed class StreamBehaviorRegistration<TRequest, TItem, TBehavior>(ServiceLifetime lifetime) :
+    FluxRegistration<IFluxStreamBehavior<TRequest, TItem>>(lifetime),
+    IFluxStreamBehaviorRegistration
+    where TRequest : IStreamRequest<TItem>
+    where TBehavior : class, IFluxStreamBehavior<TRequest, TItem>
+{
+    public StreamBehaviorRegistration() : this(ServiceLifetime.Scoped)
+    {
+    }
+
+    public override void RegisterService(IServiceCollection services) =>
+        AddImplementation(services, typeof(TBehavior));
+
+    public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
+        throw new InvalidOperationException("Streaming registrations must be applied to a streaming pipeline.");
+
+    public void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
+        builder.UseStream<TRequest, TItem>(new ScopedStreamBehavior<TRequest, TItem>(ServiceKey, scopeOwner));
+}
+
+internal sealed class StreamBehaviorFactoryRegistration<TRequest, TItem>(
+    Func<IServiceProvider, IFluxStreamBehavior<TRequest, TItem>> factory,
+    ServiceLifetime lifetime) :
+    FluxRegistration<IFluxStreamBehavior<TRequest, TItem>>(lifetime),
+    IFluxStreamBehaviorRegistration
+    where TRequest : IStreamRequest<TItem>
+{
+    public override void RegisterService(IServiceCollection services) => AddFactory(services, factory);
+
+    public override void Apply(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
+        throw new InvalidOperationException("Streaming registrations must be applied to a streaming pipeline.");
+
+    public void ApplyStream(FluxBuilder builder, IServiceScopeFactory scopeFactory, object scopeOwner) =>
+        builder.UseStream<TRequest, TItem>(new ScopedStreamBehavior<TRequest, TItem>(ServiceKey, scopeOwner));
+}
+
 internal sealed class ScopedBehavior<TMessage, TResult>(object serviceKey, object scopeOwner) :
     IFluxBehavior<TMessage, TResult>
 {
@@ -564,6 +777,22 @@ internal sealed class ScopedBehavior<TMessage, TResult>(object serviceKey, objec
         var behavior = FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
             .GetRequiredKeyedService<IFluxBehavior<TMessage, TResult>>(serviceKey);
         return await behavior.Handle(message, context, next, cancellationToken).ConfigureAwait(false);
+    }
+}
+
+internal sealed class ScopedStreamBehavior<TRequest, TItem>(object serviceKey, object scopeOwner) :
+    IFluxStreamBehavior<TRequest, TItem>
+    where TRequest : IStreamRequest<TItem>
+{
+    public IAsyncEnumerable<TItem> Handle(
+        TRequest request,
+        FluxContext context,
+        FluxStreamNext<TItem> next,
+        CancellationToken cancellationToken)
+    {
+        var behavior = FluxDiDispatchScope.GetCurrentProvider(scopeOwner)
+            .GetRequiredKeyedService<IFluxStreamBehavior<TRequest, TItem>>(serviceKey);
+        return behavior.Handle(request, context, next, cancellationToken);
     }
 }
 
@@ -651,6 +880,48 @@ internal sealed class DispatchScopeBehavior<TMessage, TResult>(
         await using var scope = scopeFactory.CreateAsyncScope();
         using var currentScope = FluxDiDispatchScope.Enter(scopeOwner, scope.ServiceProvider);
         return await next(cancellationToken).ConfigureAwait(false);
+    }
+}
+
+internal interface IDispatchStreamScopeRegistration
+{
+    void Apply(FluxBuilder builder);
+}
+
+internal sealed class DispatchStreamScopeRegistration<TRequest, TItem>(
+    IServiceScopeFactory scopeFactory,
+    object scopeOwner) : IDispatchStreamScopeRegistration
+    where TRequest : IStreamRequest<TItem>
+{
+    public void Apply(FluxBuilder builder) =>
+        builder.UseStream<TRequest, TItem>(
+            new DispatchStreamScopeBehavior<TRequest, TItem>(scopeFactory, scopeOwner));
+}
+
+internal sealed class DispatchStreamScopeBehavior<TRequest, TItem>(
+    IServiceScopeFactory scopeFactory,
+    object scopeOwner) : IFluxStreamBehavior<TRequest, TItem>
+    where TRequest : IStreamRequest<TItem>
+{
+    public IAsyncEnumerable<TItem> Handle(
+        TRequest request,
+        FluxContext context,
+        FluxStreamNext<TItem> next,
+        CancellationToken cancellationToken) =>
+        Enumerate(next, cancellationToken);
+
+    private async IAsyncEnumerable<TItem> Enumerate(
+        FluxStreamNext<TItem> next,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        using var currentScope = FluxDiDispatchScope.Enter(scopeOwner, scope.ServiceProvider);
+        await foreach (var item in next(cancellationToken)
+            .WithCancellation(cancellationToken)
+            .ConfigureAwait(false))
+        {
+            yield return item;
+        }
     }
 }
 
