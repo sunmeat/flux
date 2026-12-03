@@ -29,15 +29,15 @@ def require(condition, detail):
 
 
 def check_readmes():
-    require((ROOT / ".github/FUNDING.yml").read_text().splitlines() == [
+    require((ROOT / ".github/FUNDING.yml").read_text(encoding="utf-8").splitlines() == [
         "patreon: sunmeat", "custom: https://send.monobank.ua/2YRyvEGWAn"
     ], "Funding links differ from the required configuration.")
-    example = (ROOT / "examples/QuickStart/Program.cs").read_text().strip()
+    example = (ROOT / "examples/QuickStart/Program.cs").read_text(encoding="utf-8").strip()
     for filename, translation, headings in (
         ("README.md", "README.uk.md", ("Install", "Quick start", "Sunmeat ecosystem", "❤️ Support the project")),
         ("README.uk.md", "README.md", ("Встановлення", "Швидкий старт", "Екосистема Sunmeat", "❤️ Підтримайте проєкт")),
     ):
-        text = (ROOT / filename).read_text()
+        text = (ROOT / filename).read_text(encoding="utf-8")
         for heading in headings:
             require(f"\n## {heading}\n" in text, f"{filename}: missing {heading}.")
         for url in (
@@ -149,9 +149,9 @@ def check_consumers(feed, framework):
         env = {**os.environ, "NUGET_PACKAGES": str(root / "cache")}
 
         for name, references, source in (
-            ("QuickStart", {"Sunmeat.Flux": VERSION}, (ROOT / "examples/QuickStart/Program.cs").read_text()),
+            ("QuickStart", {"Sunmeat.Flux": VERSION}, (ROOT / "examples/QuickStart/Program.cs").read_text(encoding="utf-8")),
             ("GeneratedDispatch", {p: VERSION for p in PACKAGES if p.endswith(("Generators", "Analyzers")) or p == "Sunmeat.Flux"},
-             (ROOT / "examples/GeneratedDispatch/Program.cs").read_text()),
+             (ROOT / "examples/GeneratedDispatch/Program.cs").read_text(encoding="utf-8")),
             ("Extensions", {p: VERSION for p in PACKAGES if p.endswith(("DependencyInjection", "Diagnostics", "Testing"))} |
              {"Microsoft.Extensions.DependencyInjection": "10.0.0"}, CONSUMER),
         ):

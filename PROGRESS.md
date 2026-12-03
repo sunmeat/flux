@@ -51,7 +51,7 @@ All six package archives and four symbol archives passed inspection. On .NET 8.0
 
 ### Release status
 
-Ready for review. The local validation covered Linux x64. CI carries the Windows and macOS verification.
+Ready for review. The local validation covered Linux x64. CI carries the Windows and macOS verification. The Windows README checker now opens the bilingual files as UTF-8 explicitly.
 
 ### Review boundaries
 
