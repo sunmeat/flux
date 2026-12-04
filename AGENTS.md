@@ -1,6 +1,6 @@
 # Project contribution rules
 
-- Keep the core `Sunmeat.Flux` package independent of DI containers, transports, logging providers, telemetry, and paid services.
+- Keep the core `Sunmeat.Flux` runtime assembly independent of DI containers, transports, logging providers, telemetry, and paid services.
 - Make changes small and focused. Preserve the separation between typed request/response dispatch and event publication.
 - Use nullable reference types, deterministic builds, central package version management, and the target frameworks declared in `Directory.Build.props`.
 - Keep all source code, code comments, exception messages, and Git commit messages in English. Maintain user documentation in English and Ukrainian.

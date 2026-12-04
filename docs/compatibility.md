@@ -2,7 +2,7 @@
 
 | Capability | Target and verification scope |
 | --- | --- |
-| Runtime packages | Compile for net8.0, net9.0, net10.0 and net11.0 |
+| Runtime assemblies | Compile for net8.0, net9.0, net10.0 and net11.0 |
 | Full test suite | net10.0 |
 | Generator and analyzer | netstandard2.0 build assets for compatible Roslyn hosts |
 | Trimmed and Native AOT | Linux x64 smoke tests on the explicit and generated core paths |

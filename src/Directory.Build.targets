@@ -1,4 +1,7 @@
 <Project>
+  <PropertyGroup>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(IsPackable)' != 'false'">
     <PackageIcon>flux.png</PackageIcon>
   </PropertyGroup>

@@ -1,17 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <IsPackable>false</IsPackable>
     <TargetFrameworks>$(FluxTargetFrameworks)</TargetFrameworks>
-    <PackageId>Sunmeat.Flux</PackageId>
-    <Description>Modern messaging. Zero friction. High-performance mediator, CQRS, and event bus for .NET.</Description>
-    <PackageTags>mediator;messaging;cqrs;event-bus;events;dotnet</PackageTags>
+    <PackageId>Sunmeat.Flux.Core</PackageId>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
-    <IncludeSymbols>true</IncludeSymbols>
-    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="All" />
-    <None Include="../../README.md" Pack="true" PackagePath="/" />
-    <None Include="../../LICENSE" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

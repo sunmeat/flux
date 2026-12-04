@@ -1,8 +1,8 @@
 # Architecture
 
-## Runtime and optional packages
+## Runtime and bundled components
 
-The core package contains the typed dispatcher and local event publisher. Optional projects provide Microsoft DI, generated registrations, diagnostics, and test tools.
+The core assembly contains the typed dispatcher and local event publisher. The single NuGet package ships it alongside Microsoft DI integration, generated registrations, diagnostics, and test tools.
 
 ## Architectural boundaries
 
@@ -19,9 +19,9 @@ Event-bus adapters ───> event contracts / runtime abstractions
 
 - **Core contracts:** messages, handlers, mediator-facing interfaces, pipeline contracts, and inert standard .NET diagnostics instruments. The core library must not depend on a DI container, transport, logging provider, or telemetry SDK/exporter.
 - **Dispatch runtime:** the core `FluxBuilder` collects explicitly registered typed handlers and `Build` creates an immutable `FrozenDictionary` snapshot. The runtime resolves the concrete message type and dispatches through typed invoker interfaces. Core does not reference `IServiceProvider`, `dynamic`, `DynamicInvoke`, or `MethodInfo.Invoke`.
-- **Integration packages:** optional adapters own external framework dependencies. They must not make those dependencies flow transitively into the core package.
-- **Diagnostics:** `ActivitySource` and `Meter` are named `Sunmeat.Flux`; instruments do not install listeners or send data. `Sunmeat.Flux.Diagnostics` depends only on the core package and exports architecture snapshots without runtime handlers.
-- **Microsoft DI adapter:** the separate `Sunmeat.Flux.DependencyInjection` package references DI abstractions; the core package has no DI dependency.
+- **Integration assemblies:** adapters remain separate from the core assembly. The published package declares the Microsoft DI dependency needed by its adapter.
+- **Diagnostics:** `ActivitySource` and `Meter` are named `Sunmeat.Flux`; instruments do not install listeners or send data. `Sunmeat.Flux.Diagnostics` depends only on the core assembly and exports architecture snapshots without runtime handlers.
+- **Microsoft DI adapter:** the `Sunmeat.Flux.DependencyInjection` assembly references DI abstractions and keeps DI outside the core assembly.
 - **Event bus:** events are a distinct publish-only contract, not a request/reply operation. Routing uses the exact generic event type. Subscribers can be added and disposed safely while publications take an immutable snapshot. The default sequential fail-fast strategy returns a report with failed and skipped handlers; continue-on-error and bounded-parallel strategies are opt-in. Reports preserve exceptions and expose an explicit `ThrowIfFailed` operation. Publication participates in the nesting limit and inherits the caller’s cancellation and correlation. Bounded publication starts a fixed number of independent workers for synchronous and asynchronous handlers. Local publishes are held in process memory.
 
 ## Message model and flow
@@ -57,12 +57,12 @@ caller -> StreamAsync -> ordered stream behaviors -> one stream handler -> lazy 
 - Activity names are `flux.request`, `flux.stream`, and `flux.event.publish`; metric names are `flux.requests`, `flux.request.duration` (milliseconds), `flux.request.errors`, `flux.request.cancellations`, `flux.event.publications`, and `flux.event.subscriber.errors`.
 - No listener, exporter, telemetry SDK, collector, or network sender is configured by Flux. Telemetry only flows when an application explicitly connects a listener/exporter. Activity and metric tags exclude payloads, message/trace/correlation identifiers, exception messages, and personal data.
 - `IFlux.Describe()` is provided as an extension method and reads the built runtime registry; it does not invoke handlers or resolve DI services. The snapshot contains only structural message/handler/subscriber/behavior metadata, known registration lifetimes, dispatch modes, and ordering.
-- The diagnostics package exports the snapshot as deterministic Mermaid, JSON, or Markdown. Registered nodes/edges are distinct from inferred applicability edges for global behaviors. Display strings are escaped; request/event values and handler execution are never inspected.
+- The diagnostics assembly exports the snapshot as deterministic Mermaid, JSON, or Markdown. Registered nodes/edges are distinct from inferred applicability edges for global behaviors. Display strings are escaped; request/event values and handler execution are never inspected.
 - The working sample is in `examples/ArchitectureMap/`.
 
 ## Compile-time registrations
 
-`Sunmeat.Flux.Generators` is a separate analyzer package. Its incremental generator discovers source-declared concrete request/command, event, and stream handlers, then emits one stable registration extension named `AddGeneratedHandlers()`. Registrations flow through the public generic builder APIs and retain their typed invokers; the generated dispatch path does not use runtime reflection invocation. Closed generic message types and accessible nested handlers in non-generic containers are supported. Open generic handler definitions (including handlers nested in generic containers) and handlers lacking an accessible public parameterless constructor are skipped with a diagnostic; duplicate request/stream handlers are compile-time errors. Roslyn dependencies are private to the analyzer package and are not runtime dependencies of the core library.
+`Sunmeat.Flux.Generators` ships in the main package. Set `FluxGenerateHandlers` to `true` to enable the generator. Its incremental generator discovers source-declared concrete request/command, event, and stream handlers, then emits one stable registration extension named `AddGeneratedHandlers()`. Registrations flow through the public generic builder APIs and retain their typed invokers; the generated dispatch path does not use runtime reflection invocation. Closed generic message types and accessible nested handlers in non-generic containers are supported. Open generic handler definitions (including handlers nested in generic containers) and handlers lacking an accessible public parameterless constructor are skipped with a diagnostic; duplicate request/stream handlers are compile-time errors. Roslyn dependencies are private to the build tooling and are not runtime dependencies of the core library.
 
 - The working sample is in `examples/GeneratedDispatch/`.
 

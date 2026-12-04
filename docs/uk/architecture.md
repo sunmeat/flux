@@ -1,8 +1,8 @@
 # Архітектура
 
-## Ядро та додаткові пакети
+## Ядро та компоненти пакета
 
-Ядро містить типізований диспетчер і локальну публікацію подій. Додаткові пакети надають інтеграцію з Microsoft DI, згенеровані реєстрації, діагностику й інструменти тестування.
+Ядро містить типізований диспетчер і локальну публікацію подій. Єдиний пакет NuGet містить ядро, інтеграцію з Microsoft DI, згенеровані реєстрації, діагностику й інструменти тестування.
 
 ## Архітектурні межі
 
@@ -21,7 +21,7 @@
 - **Середовище диспетчеризації:** `FluxBuilder` ядра збирає явно зареєстровані типізовані обробники, а `Build` створює незмінний знімок `FrozenDictionary`. Середовище знаходить конкретний тип повідомлення та диспетчеризує його через типізовані інтерфейси invoker. Ядро не посилається на `IServiceProvider`, `dynamic`, `DynamicInvoke` чи `MethodInfo.Invoke`.
 - **Пакети інтеграції:** необов'язкові адаптери володіють зовнішніми залежностями. Вони не повинні додавати ці залежності транзитивно до ядра.
 - **Діагностика:** `ActivitySource` і `Meter` мають ім'я `Sunmeat.Flux`; instruments не встановлюють listeners і не надсилають дані. `Sunmeat.Flux.Diagnostics` залежить лише від ядра та експортує знімки архітектури без запуску handlers.
-- **Адаптер Microsoft DI:** окремий пакет `Sunmeat.Flux.DependencyInjection` залежить від DI abstractions; пакет ядра не має залежності від DI.
+- **Адаптер Microsoft DI:** збірка `Sunmeat.Flux.DependencyInjection` залежить від абстракцій DI. Збірка ядра залишається незалежною від DI.
 - **Event Bus:** події мають окремий контракт публікації, а не модель запит-відповідь. Маршрутизація використовує точний generic-тип події. Підписки можна безпечно додавати й скасовувати під час публікацій, які працюють зі знімком реєстру. Стандартна послідовна fail-fast стратегія повертає звіт із помилкою та пропущеними обробниками; continue-on-error і bounded parallel є необов'язковими. Звіти зберігають винятки та надають явний метод `ThrowIfFailed`. Гарантована доставка й віддалений транспорт — окремі можливості; локальна публікація не обіцяє збереження чи exactly-once.
 
 ## Модель повідомлень і потік
@@ -57,12 +57,12 @@
 - Імена activities: `flux.request`, `flux.stream`, `flux.event.publish`; імена metrics: `flux.requests`, `flux.request.duration` (мілісекунди), `flux.request.errors`, `flux.request.cancellations`, `flux.event.publications` і `flux.event.subscriber.errors`.
 - Flux не налаштовує listener, exporter, telemetry SDK, collector чи мережевий sender. Телеметрія передається лише після явного підключення listener/exporter застосунком. Activity/metric tags не містять payload, ідентифікаторів повідомлень/trace/correlation, текстів помилок чи персональних даних.
 - `IFlux.Describe()` — extension method, що читає зібраний runtime registry; він не запускає обробники й не розв'язує DI-сервіси. Знімок містить лише структурні метадані повідомлень/обробників/підписників/поведінок, відомі lifetimes, режими диспетчеризації та порядок.
-- Diagnostics-пакет експортує знімок у детерміновані Mermaid, JSON або Markdown. Зареєстровані вузли/ребра відрізняються від виведених зв'язків застосовності глобальних поведінок. Текстові значення екрануються; значення запитів/подій та виконання обробників не перевіряються.
+- Компонент діагностики експортує знімок у детерміновані Mermaid, JSON або Markdown. Зареєстровані вузли/ребра відрізняються від виведених зв'язків застосовності глобальних поведінок. Текстові значення екрануються; значення запитів/подій та виконання обробників не перевіряються.
 - Приклад, що запускається: `examples/ArchitectureMap/`.
 
 ## Реєстрації під час компіляції
 
-`Sunmeat.Flux.Generators` — окремий пакет analyzer. Його incremental generator знаходить оголошені у вихідному коді concrete handlers запитів/команд, подій і потоків, а потім генерує стабільний registration extension `AddGeneratedHandlers()`. Реєстрації використовують публічні generic API builder і зберігають типізовані invokers; generated dispatch не виконує runtime reflection invocation. Підтримуються закриті generic message types та доступні вкладені handlers у nongeneric containers. Відкриті generic handler definitions (зокрема вкладені в generic containers) і handlers без доступного public parameterless constructor пропускаються з діагностикою; дублікати handlers запитів/потоків є помилкою компіляції. Залежності Roslyn приватні для пакета analyzer і не потрапляють у runtime-залежності ядра.
+`Sunmeat.Flux.Generators` входить до основного пакета. Щоб увімкнути генератор, установіть `FluxGenerateHandlers` у `true`. Його incremental generator знаходить оголошені у вихідному коді concrete handlers запитів/команд, подій і потоків, а потім генерує стабільний registration extension `AddGeneratedHandlers()`. Реєстрації використовують публічні generic API builder і зберігають типізовані invokers; generated dispatch не виконує runtime reflection invocation. Підтримуються закриті generic message types та доступні вкладені handlers у nongeneric containers. Відкриті generic handler definitions (зокрема вкладені в generic containers) і handlers без доступного public parameterless constructor пропускаються з діагностикою; дублікати handlers запитів/потоків є помилкою компіляції. Залежності Roslyn приватні для пакета analyzer і не потрапляють у runtime-залежності ядра.
 
 - Приклад, що запускається: `examples/GeneratedDispatch/`.
 

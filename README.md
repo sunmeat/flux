@@ -15,12 +15,12 @@ Send typed commands and queries, stream results, and publish local events throug
 
 ## Install
 
-The source builds version **1.0.0**. Install from a local NuGet feed after building the packages.
+Build and install the single **1.0.0** package from a local NuGet feed. It includes all Flux components. NuGet restores Microsoft DI from your configured public feed.
 
 ```shell
-dotnet pack Sunmeat.Flux.sln -c Release -o artifacts
-dotnet nuget add source /absolute/path/to/flux/artifacts --name FluxLocal
-dotnet add package Sunmeat.Flux --version 1.0.0 --source /absolute/path/to/flux/artifacts
+dotnet pack Sunmeat.Flux.sln -c Release -o artifacts/unified
+dotnet nuget add source /absolute/path/to/flux/artifacts/unified --name FluxLocal
+dotnet add package Sunmeat.Flux --version 1.0.0
 ```
 
 The runtime assemblies target .NET **8, 9, 10, and 11**. Use the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) to build the repository. [Compatibility](https://github.com/sunmeat/flux/blob/main/docs/compatibility.md) · [Packaging and local installation](https://github.com/sunmeat/flux/blob/main/docs/publishing.md)
@@ -59,7 +59,7 @@ Events use exact-type routing. The default is sequential fail-fast. Continue-on-
 
 ## .NET integration and tools
 
-| Package | Provides |
+| Included component | Provides |
 | --- | --- |
 | `Sunmeat.Flux` | Typed dispatch, pipelines, streaming, and local events |
 | `Sunmeat.Flux.DependencyInjection` | Microsoft DI registrations and invocation scopes |
@@ -68,7 +68,7 @@ Events use exact-type routing. The default is sequential fail-fast. Continue-on-
 | `Sunmeat.Flux.Diagnostics` | Mermaid, JSON, and Markdown registry export |
 | `Sunmeat.Flux.Testing` | Bounded dispatch recording, stubs, and assertions without a mocking framework |
 
-The DI adapter owns one scope per scalar dispatch, stream enumeration, or subscriber invocation. The generator registers supported source-declared handlers through the typed builder and uses the core dispatcher. The analyzer covers relationships it can prove locally. [Orders API](https://github.com/sunmeat/flux/tree/main/examples/OrdersApi) · [Generated dispatch](https://github.com/sunmeat/flux/tree/main/examples/GeneratedDispatch) · [Testing](https://github.com/sunmeat/flux/blob/main/docs/testing.md)
+The DI adapter owns one scope per scalar dispatch, stream enumeration, or subscriber invocation. Set `<FluxGenerateHandlers>true</FluxGenerateHandlers>` in your project’s `PropertyGroup` to enable source-generated registration. The generator uses the typed builder and core dispatcher. The analyzer covers relationships it can prove locally. [Orders API](https://github.com/sunmeat/flux/tree/main/examples/OrdersApi) · [Generated dispatch](https://github.com/sunmeat/flux/tree/main/examples/GeneratedDispatch) · [Testing](https://github.com/sunmeat/flux/blob/main/docs/testing.md)
 
 ## Architecture Map and observability
 

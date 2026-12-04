@@ -1,13 +1,14 @@
 # Development progress
 
-## Release preparation
+## Unified package and release preparation
 
-- Preserved the existing typed core, Microsoft DI adapter, stream support, Architecture Map, incrementally generated registrations, and analyzer and code-fix packages.
+- Bundled the core, Microsoft DI adapter, diagnostics, testing helpers, generator, analyzers and code fixes into `Sunmeat.Flux.1.0.0.nupkg`. The runtime assemblies retain their original names. Portable Source Link symbols are embedded in the assemblies.
+- The packaged analyzer runs by default. Set `FluxGenerateHandlers` to `true` to enable source-generated registration. The package restores Microsoft DI as a regular NuGet dependency.
 - Added `Sunmeat.Flux.Testing` with bounded attempt recording, real dispatcher wrapping, arranged handlers, and order, count and predicate assertions.
 - Nested event publication now inherits cancellation and correlation and uses the dispatch depth limit. Bounded workers preserve concurrency for synchronous and asynchronous handlers. A canceled empty publication reports cancellation.
 - Handler classification uses closed typed contracts on the explicit and generated paths, allowing their native build without a trimming warning from runtime interface enumeration.
 - Added packaged-consumer smoke checks, a scoped Orders API, a Quick Start, a publish-and-run smoke example, and benchmark comparisons. CI builds and verifies on Linux, Windows and macOS and produces a local-package artifact on Linux.
-- Reworked both README files in the Sunmeat ecosystem format. The packages include the Markdown docs, MIT license, Source Link metadata and original Flux icon. GitHub funding uses Patreon and Monobank.
+- Reworked both README files in the Sunmeat ecosystem format. The packages include the Markdown docs, MIT license, Source Link metadata and original Flux icon. The README files link to Patreon and Monobank. GitHub funding points to the project’s support page.
 
 ### Verified locally
 
@@ -27,27 +28,16 @@ dotnet format Sunmeat.Flux.sln --verify-no-changes --no-restore
 dotnet build Sunmeat.Flux.sln -c Release --no-restore
 dotnet test Sunmeat.Flux.sln -c Release --no-build --collect "XPlat Code Coverage"
 dotnet package list --vulnerable --include-transitive --no-restore
-dotnet pack Sunmeat.Flux.sln -c Release --no-build -o artifacts
+dotnet pack Sunmeat.Flux.sln -c Release --no-build -o artifacts/unified
 bash scripts/check-readme.sh
-bash scripts/check-package.sh artifacts
+bash scripts/check-package.sh artifacts/unified
 ```
 
 Native checks are documented in [Compatibility](docs/compatibility.md). Benchmark commands and environment are recorded in [Benchmarks](benchmarks/README.md).
 
-### Local packages
+### Local package
 
-The inspected build produced the files below in `artifacts/`. File sizes can vary with commit metadata and documentation.
-
-| Package version 1.0.0 | NuGet bytes | Symbol bytes |
-| --- | ---: | ---: |
-| Sunmeat.Flux | 221,424 | 67,701 |
-| Sunmeat.Flux.DependencyInjection | 106,374 | 43,686 |
-| Sunmeat.Flux.Diagnostics | 38,609 | 30,615 |
-| Sunmeat.Flux.Testing | 57,592 | 31,566 |
-| Sunmeat.Flux.Generators | 26,825 | Compiler assets |
-| Sunmeat.Flux.Analyzers | 40,057 | Compiler and IDE assets |
-
-All six package archives and four symbol archives passed inspection. On .NET 8.0.34, 9.0.23, 10.0.11 and 11.0.0, three fresh consumers used an isolated cache and the local packages for each runtime. The installed analyzer reported FLUX001 for a duplicate handler on each runtime. Packages were built for local review. [Local installation and future publishing](docs/publishing.md) describes the release procedure.
+`artifacts/unified/Sunmeat.Flux.1.0.0.nupkg` is the single local output. The package verifier checks its runtime assemblies for each target, bundled Roslyn tooling, embedded symbols and public dependency metadata. The Release solution build passed and all 125 tests passed after packaging was consolidated. The clean consumer projects install the same package for Quick Start, DI and diagnostics, and generated dispatch with FLUX001 verification. [Local installation and future publishing](docs/publishing.md) describes the release procedure.
 
 ### Release status
 

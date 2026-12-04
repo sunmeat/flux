@@ -1,0 +1,5 @@
+<Project>
+  <ItemGroup Condition="'$(FluxGenerateHandlers)' == 'true'">
+    <Analyzer Include="$(MSBuildThisFileDirectory)../tools/Sunmeat.Flux.Generators.dll" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>$(FluxTargetFrameworks)</TargetFrameworks>
+    <PackageId>Sunmeat.Flux</PackageId>
+    <Description>Typed mediator, CQRS and local event bus with Microsoft DI, diagnostics, testing, and Roslyn tooling.</Description>
+    <PackageTags>mediator;messaging;cqrs;event-bus;testing;source-generator;dotnet</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);CollectFluxRuntimeAssets</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <FluxRuntime Include="Sunmeat.Flux;Sunmeat.Flux.DependencyInjection;Sunmeat.Flux.Diagnostics;Sunmeat.Flux.Testing" />
+    <FluxRoslyn Include="Sunmeat.Flux.Generators;Sunmeat.Flux.Analyzers;Sunmeat.Flux.Analyzers.CodeFixes" />
+    <ProjectReference Include="@(FluxRuntime->'../%(Identity)/%(Identity).csproj');@(FluxRoslyn->'../%(Identity)/%(Identity).csproj')"
+                      PrivateAssets="all" ReferenceOutputAssembly="false" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" PrivateAssets="all" />
+    <None Include="../../README.md;../../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="Sunmeat.Flux.targets" Pack="true" PackagePath="buildTransitive/" />
+    <None Include="../Sunmeat.Flux.Generators/bin/$(Configuration)/netstandard2.0/Sunmeat.Flux.Generators.dll"
+          Pack="true" PackagePath="tools/" />
+    <None Include="../Sunmeat.Flux.Analyzers/bin/$(Configuration)/netstandard2.0/Sunmeat.Flux.Analyzers.dll;
+                   ../Sunmeat.Flux.Analyzers.CodeFixes/bin/$(Configuration)/netstandard2.0/Sunmeat.Flux.Analyzers.CodeFixes.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs/" />
+  </ItemGroup>
+  <Target Name="CollectFluxRuntimeAssets">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="@(FluxRuntime->'../%(Identity)/bin/$(Configuration)/$(TargetFramework)/%(Identity).dll');
+                                       @(FluxRuntime->'../%(Identity)/bin/$(Configuration)/$(TargetFramework)/%(Identity).xml')"
+                              PackagePath="lib/$(TargetFramework)/" />
+    </ItemGroup>
+  </Target>
+</Project>

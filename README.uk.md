@@ -15,12 +15,12 @@
 
 ## Встановлення
 
-З вихідного коду збирається версія **1.0.0**. Після збірки пакети можна встановити з локального джерела NuGet.
+Зберіть єдиний пакет **1.0.0** і встановіть його з локального джерела NuGet. Він містить усі компоненти Flux. NuGet відновить Microsoft DI з налаштованого публічного джерела.
 
 ```shell
-dotnet pack Sunmeat.Flux.sln -c Release -o artifacts
-dotnet nuget add source /absolute/path/to/flux/artifacts --name FluxLocal
-dotnet add package Sunmeat.Flux --version 1.0.0 --source /absolute/path/to/flux/artifacts
+dotnet pack Sunmeat.Flux.sln -c Release -o artifacts/unified
+dotnet nuget add source /absolute/path/to/flux/artifacts/unified --name FluxLocal
+dotnet add package Sunmeat.Flux --version 1.0.0
 ```
 
 Бібліотеки орієнтовані на .NET **8, 9, 10 та 11**. Для збирання репозиторію потрібен [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). [Сумісність](https://github.com/sunmeat/flux/blob/main/docs/uk/compatibility.md) · [Пакування й локальне встановлення](https://github.com/sunmeat/flux/blob/main/docs/uk/publishing.md)
@@ -59,7 +59,7 @@ public sealed record OrderCreated(int Id) : IEvent;
 
 ## Інтеграція з .NET та інструменти
 
-| Пакет | Можливості |
+| Компонент пакета | Можливості |
 | --- | --- |
 | `Sunmeat.Flux` | Типізовані виклики, конвеєри, потоки й локальні події |
 | `Sunmeat.Flux.DependencyInjection` | Реєстрація в Microsoft DI та області на час виклику |
@@ -68,7 +68,7 @@ public sealed record OrderCreated(int Id) : IEvent;
 | `Sunmeat.Flux.Diagnostics` | Експорт реєстру в Mermaid, JSON і Markdown |
 | `Sunmeat.Flux.Testing` | Обмежений запис викликів, заглушки та перевірки без фреймворку моків |
 
-Адаптер DI створює окрему область для кожного виклику, перебирання потоку або запуску підписника. Генератор реєструє підтримувані обробники з вихідного коду через типізований конструктор і використовує диспетчер ядра. Аналізатор перевіряє зв’язки, які можна довести в межах компіляції. [API замовлень](https://github.com/sunmeat/flux/tree/main/examples/OrdersApi) · [Згенерована реєстрація](https://github.com/sunmeat/flux/tree/main/examples/GeneratedDispatch) · [Тестування](https://github.com/sunmeat/flux/blob/main/docs/uk/testing.md)
+Адаптер DI створює окрему область для кожного виклику, перебирання потоку або запуску підписника. Щоб увімкнути згенеровану реєстрацію, додайте `<FluxGenerateHandlers>true</FluxGenerateHandlers>` у `PropertyGroup` проєкту. Генератор використовує типізований конструктор і диспетчер ядра. Аналізатор перевіряє зв’язки, які можна довести в межах компіляції. [API замовлень](https://github.com/sunmeat/flux/tree/main/examples/OrdersApi) · [Згенерована реєстрація](https://github.com/sunmeat/flux/tree/main/examples/GeneratedDispatch) · [Тестування](https://github.com/sunmeat/flux/blob/main/docs/uk/testing.md)
 
 ## Карта архітектури й спостережуваність
 

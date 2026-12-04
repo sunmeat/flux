@@ -2,6 +2,7 @@
 
 ## Unreleased (1.0.0)
 
+- Distribute all Flux components in the main NuGet package. Enable generated registration with `FluxGenerateHandlers`.
 - Typed in-process requests, commands, queries and streams with reusable pipelines.
 - Sequential and bounded-parallel event delivery and per-subscriber outcome reports.
 - Optional Microsoft DI, typed source-generated registrations, and Roslyn diagnostics.

@@ -1,6 +1,6 @@
 # Testing Flux applications
 
-Use `Sunmeat.Flux.Testing` with synthetic test messages. It references Flux and works with any test runner.
+Use `Sunmeat.Flux.Testing` with synthetic test messages. The component is included in the Flux package and works with any test runner.
 
 `FluxRecorder.Create(builder => ...)` builds an isolated dispatcher. Arrange results with `HandleSync`, failures with `ValueTask.FromException`, and cancellation with a caller token or a stub that observes it. Use `Wrap(IFlux)` to exercise your real registrations and pipeline. Both record attempts at the recorder boundary before forwarding. The initial stream call is lazy, so an entry is recorded per enumeration. Internal dispatches that bypass the recorder are outside its scope.
 

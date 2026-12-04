@@ -1,6 +1,6 @@
 # Third-party notices
 
-Sunmeat.Flux code is distributed under the repository's MIT license. The core runtime has no external NuGet runtime dependencies. The Microsoft DI adapter references Microsoft.Extensions.DependencyInjection.Abstractions (MIT). Each dependency is distributed under its own license.
+Sunmeat.Flux code is distributed under the repository's MIT license. The core assembly has no external runtime dependencies. The unified package references Microsoft.Extensions.DependencyInjection (MIT) to support its DI adapter. Each dependency is distributed under its own license.
 
 | Dependency | Use | License or upstream notice |
 | --- | --- | --- |
