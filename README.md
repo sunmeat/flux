@@ -6,6 +6,7 @@
 
 Send typed commands and queries, stream results, and publish local events through one .NET API.
 
+[![NuGet](https://img.shields.io/nuget/v/Sunmeat.Flux?label=NuGet)](https://www.nuget.org/packages/Sunmeat.Flux/)
 [![CI](https://github.com/sunmeat/flux/actions/workflows/ci.yml/badge.svg)](https://github.com/sunmeat/flux/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](https://github.com/sunmeat/flux/blob/main/LICENSE)
 [![.NET](https://img.shields.io/badge/.NET-8%20%7C%209%20%7C%2010%20%7C%2011-512BD4?logo=dotnet)](https://github.com/sunmeat/flux/blob/main/docs/compatibility.md)
@@ -15,7 +16,13 @@ Send typed commands and queries, stream results, and publish local events throug
 
 ## Install
 
-Build and install the single **1.0.0** package from a local NuGet feed. It includes all Flux components. NuGet restores Microsoft DI from your configured public feed.
+Install the single **1.0.0** package from NuGet. It includes all Flux components.
+
+```shell
+dotnet add package Sunmeat.Flux --version 1.0.0
+```
+
+Alternatively, build and install from a local feed.
 
 ```shell
 dotnet pack Sunmeat.Flux.sln -c Release -o artifacts/unified
@@ -102,10 +109,10 @@ Independent .NET libraries with a shared philosophy: simple APIs, modularity and
 | [Sunmeat.Vault](https://github.com/sunmeat/vault) | Cryptography and secret storage | [NuGet](https://www.nuget.org/packages/Sunmeat.Vault) |
 | [Sunmeat.Portal](https://github.com/sunmeat/portal) | File systems, storage and backups | [NuGet](https://www.nuget.org/packages/Sunmeat.Portal/) |
 | [Sunmeat.Scribe](https://github.com/sunmeat/scribe) | Document generation and processing | In development |
-| [Sunmeat.Flux](https://github.com/sunmeat/flux) **(this project)** | In-process Mediator, CQRS and Event Bus | In development |
-| [Sunmeat.Synapse](https://github.com/sunmeat/synapse) | Unified API for cloud and local AI models, routing and cost control | 1.0.0 review build; NuGet publication pending |
+| [Sunmeat.Flux](https://github.com/sunmeat/flux) **(this project)** | In-process Mediator, CQRS and Event Bus | [NuGet 1.0.0](https://www.nuget.org/packages/Sunmeat.Flux/) |
+| [Sunmeat.Synapse](https://github.com/sunmeat/synapse) | Unified API for cloud and local AI models, routing and cost control | [NuGet 1.0.0](https://www.nuget.org/packages/Sunmeat.Synapse/) |
 
-[All published packages](https://www.nuget.org/profiles/sunmeat) · [Ecosystem website](https://sunmeat.dev/)
+[All published packages](https://www.nuget.org/profiles/sunmeat) · [Ecosystem website](https://sunmeat.dev/dotnet)
 
 ---
 
